@@ -15,54 +15,107 @@ class PriceItem {
 class SetPricePage extends StatefulWidget {
   final Measurement measurement;
 
-  const SetPricePage({Key? key, required this.measurement}) : super(key: key);
+  const SetPricePage({super.key, required this.measurement});
 
   @override
-  _SetPricePageState createState() => _SetPricePageState();
+  State<SetPricePage> createState() => _SetPricePageState();
 }
 
 class _SetPricePageState extends State<SetPricePage> {
+  static const String _defaultShopName = 'Asha Grill House';
+
   final List<String> itemTypes = [
-    "লোহা", "সিট্", "ফুল", "পাতা", "কব্জা", "ফুট হিসাবে", "মজুরি", "পুরানো লোহা" ,"হ্যান্ডেল", "অন্যান্য"
+    "লোহা",
+    "সিট্",
+    "ফুল",
+    "পাতা",
+    "কব্জা",
+    "ফুট হিসাবে",
+    "মজুরি",
+    "পুরানো লোহা",
+    "হ্যান্ডেল",
+    "অন্যান্য",
   ];
 
+  JsonMap _appSettings = {};
   List<PriceItem> items = [];
   bool sendSms = true;
   bool isLoading = true;
-  bool isEditing = false; // Controls whether we show the Form or the Receipt
+  bool isEditing = false;
 
-  Map<String, dynamic>? existingAgreement;
+  JsonMap? existingAgreement;
 
   @override
   void initState() {
     super.initState();
-    _loadExistingAgreement();
+    _loadInitialData();
   }
 
   @override
   void dispose() {
-    for (var item in items) {
+    _disposeItemControllers();
+    super.dispose();
+  }
+
+  void _disposeItemControllers() {
+    for (final item in items) {
       item.priceController.dispose();
     }
-    super.dispose();
+    items.clear();
+  }
+
+  String _setting(String key, String fallback) {
+    final val = _appSettings[key]?.toString().trim() ?? '';
+    return val.isNotEmpty ? val : fallback;
+  }
+
+  Future<void> _loadInitialData() async {
+    setState(() => isLoading = true);
+    try {
+      final results = await Future.wait([
+        DBHelper.getAppSettings(),
+        DBHelper.getPriceAgreement(widget.measurement.id!),
+      ]);
+
+      if (!mounted) return;
+
+      _appSettings = results[0] as JsonMap;
+      final data = results[1] as JsonMap?;
+
+      if (data != null) {
+        existingAgreement = data;
+        final List<dynamic> parsedItems = jsonDecode(data['priceListJson']);
+        _populateItemsList(parsedItems);
+        isEditing = false;
+      } else {
+        existingAgreement = null;
+        _disposeItemControllers();
+        items = [PriceItem(selectedType: "লোহা")];
+        isEditing = true;
+      }
+    } catch (e) {
+      debugPrint("Error loading price agreement or settings: $e");
+    } finally {
+      if (mounted) setState(() => isLoading = false);
+    }
   }
 
   Future<void> _loadExistingAgreement() async {
     setState(() => isLoading = true);
     try {
       final data = await DBHelper.getPriceAgreement(widget.measurement.id!);
+      if (!mounted) return;
 
       if (data != null) {
-        // Data exists: Populate the existing items to memory for editing
         existingAgreement = data;
-        List<dynamic> parsedItems = jsonDecode(data['priceListJson']);
-
+        final List<dynamic> parsedItems = jsonDecode(data['priceListJson']);
         _populateItemsList(parsedItems);
-        setState(() => isEditing = false); // Show the Receipt view first
+        isEditing = false;
       } else {
-        // No data exists: First time user
+        existingAgreement = null;
+        _disposeItemControllers();
         items = [PriceItem(selectedType: "লোহা")];
-        setState(() => isEditing = true); // Show the Form immediately
+        isEditing = true;
       }
     } catch (e) {
       debugPrint("Error loading agreement: $e");
@@ -71,18 +124,19 @@ class _SetPricePageState extends State<SetPricePage> {
     }
   }
 
-  // Fills the text controllers with previous data if editing
   void _populateItemsList(List<dynamic> savedItems) {
-    items.clear();
-    for (var item in savedItems) {
-      String type = item['type'];
-      // Ensure the saved type exists in our dropdown list to prevent errors
+    _disposeItemControllers();
+    for (final item in savedItems) {
+      final String type = item['type'].toString();
       if (!itemTypes.contains(type)) {
         itemTypes.add(type);
       }
-      var priceItem = PriceItem(selectedType: type);
+      final priceItem = PriceItem(selectedType: type);
       priceItem.priceController.text = item['price'].toString();
       items.add(priceItem);
+    }
+    if (items.isEmpty) {
+      items.add(PriceItem(selectedType: "লোহা"));
     }
   }
 
@@ -97,24 +151,31 @@ class _SetPricePageState extends State<SetPricePage> {
         items.removeAt(index);
       });
     } else {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text("You must have at least one item.", style: TextStyle(fontSize: 16)),
-          backgroundColor: Colors.redAccent,
-        ),
-      );
+      _showSnack("You must have at least one item.", color: Colors.redAccent);
     }
   }
 
+  void _showSnack(String text, {Color color = Colors.indigo}) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          text,
+          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+        ),
+        backgroundColor: color,
+        behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      ),
+    );
+  }
+
   Future<void> _handleAgreeAndSave() async {
-    // 1. Validation
-    for (var item in items) {
+    for (final item in items) {
       if (item.priceController.text.trim().isEmpty) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text("Please enter a price for all items.", style: TextStyle(fontSize: 16)),
-            backgroundColor: Colors.redAccent,
-          ),
+        _showSnack(
+          "Please enter a price for all items.",
+          color: Colors.redAccent,
         );
         return;
       }
@@ -123,84 +184,87 @@ class _SetPricePageState extends State<SetPricePage> {
     setState(() => isLoading = true);
 
     try {
-      List<Map<String, dynamic>> itemsList = [];
-      String messageDetails = "";
+      final List<JsonMap> itemsList = [];
+      final StringBuffer detailsBuffer = StringBuffer();
 
-      // 2. Calculate Totals and Build Message
-      for (var item in items) {
-        String type = item.selectedType;
-        String price = item.priceController.text.trim();
+      for (final item in items) {
+        final String type = item.selectedType;
+        final String price = item.priceController.text.trim();
 
         itemsList.add({'type': type, 'price': price});
-        messageDetails += "- $type: Rs. $price\n";
+        detailsBuffer.writeln("- $type: Rs. $price");
       }
 
-      String priceListJson = jsonEncode(itemsList);
+      final String priceListJson = jsonEncode(itemsList);
+      final String shopName = _setting('shopName', _defaultShopName);
+      final bool canSendSms = widget.measurement.phone.trim().isNotEmpty;
+
       String message = "";
-      bool canSendSms = widget.measurement.phone.isNotEmpty;
-
       if (canSendSms) {
-        message = "Dear ${widget.measurement.name}\n"
+        message = "Dear ${widget.measurement.name},\n"
         "We have agreed on the following prices for your order:\n"
-        "$messageDetails\n"
-        "- Asha Grill House";
+        "${detailsBuffer.toString().trimRight()}\n\n"
+        "- $shopName";
       }
 
-      // 3. Save to Database
       await DBHelper.insertPriceAgreement(
         measurementId: widget.measurement.id!,
         priceListJson: priceListJson,
-        sentMessage: sendSms && canSendSms ? message : "SMS Not Sent (Or no phone number)",
+        sentMessage: sendSms && canSendSms
+        ? message
+        : "SMS Not Sent (Or no phone number)",
       );
 
-      // 4. Send SMS if requested
       if (sendSms && canSendSms) {
-        await SmsHelper.sendSMS(phone: widget.measurement.phone, message: message);
+        await SmsHelper.sendSMS(
+          phone: widget.measurement.phone,
+          message: message,
+        );
       }
 
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text("Prices saved successfully!", style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-            backgroundColor: Colors.green
-          ),
-        );
-        // Reload to show the receipt view
-        _loadExistingAgreement();
-      }
+      if (!mounted) return;
+      _showSnack("Prices saved successfully!", color: Colors.green.shade700);
+      await _loadExistingAgreement();
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text("Error: $e"), backgroundColor: Colors.red),
-        );
+        _showSnack("Error: $e", color: Colors.red);
+        setState(() => isLoading = false);
       }
-      setState(() => isLoading = false);
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    bool hasPhone = widget.measurement.phone.isNotEmpty;
+    final bool hasPhone = widget.measurement.phone.trim().isNotEmpty;
 
     return Scaffold(
-      backgroundColor: const Color(0xFFF0F4F8), // Softer background for better contrast
+      backgroundColor: const Color(0xFFF8FAFC),
       appBar: AppBar(
-        title: const Text("Price Agreement", style: TextStyle(fontWeight: FontWeight.bold, color: Colors.white, fontSize: 22)),
-        backgroundColor: Colors.indigo,
-        elevation: 2,
+        title: const Text(
+          "Price Agreement",
+          style: TextStyle(
+            fontWeight: FontWeight.w800,
+            color: Colors.white,
+            fontSize: 20,
+            letterSpacing: 0.2,
+          ),
+        ),
+        backgroundColor: Colors.indigo.shade700,
+        elevation: 0,
         iconTheme: const IconThemeData(color: Colors.white),
       ),
       body: isLoading
-      ? const Center(child: CircularProgressIndicator(color: Colors.indigo))
+      ? Center(
+        child: CircularProgressIndicator(color: Colors.indigo.shade700),
+      )
       : SingleChildScrollView(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
+        physics: const BouncingScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             _buildCustomerProfile(hasPhone),
-            const SizedBox(height: 24),
-
-            // Toggle between Receipt View and Edit Form View
+            const SizedBox(height: 20),
             if (!isEditing && existingAgreement != null)
               _buildExistingDataReceipt()
               else
@@ -212,65 +276,135 @@ class _SetPricePageState extends State<SetPricePage> {
   }
 
   // ==========================================
-  // UI: CUSTOMER PROFILE (Larger & Clearer)
+  // UI: CUSTOMER PROFILE CARD
   // ==========================================
   Widget _buildCustomerProfile(bool hasPhone) {
+    final String initial = widget.measurement.name.trim().isNotEmpty
+    ? widget.measurement.name.trim()[0].toUpperCase()
+    : '?';
+
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.all(20),
+      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.08), blurRadius: 10, offset: const Offset(0, 4))],
-        border: Border.all(color: Colors.indigo.shade200, width: 2),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: Colors.indigo.withOpacity(0.14), width: 1.2),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.indigo.withOpacity(0.06),
+            blurRadius: 16,
+            offset: const Offset(0, 6),
+          ),
+        ],
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              CircleAvatar(
-                radius: 28,
-                backgroundColor: Colors.indigo,
+              Container(
+                width: 50,
+                height: 50,
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    colors: [
+                      Colors.indigo.shade700,
+                      Colors.indigoAccent.shade400,
+                    ],
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                  ),
+                  shape: BoxShape.circle,
+                ),
+                alignment: Alignment.center,
                 child: Text(
-                  widget.measurement.name.isNotEmpty ? widget.measurement.name[0].toUpperCase() : '?',
-                  style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 24),
+                  initial,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 22,
+                  ),
                 ),
               ),
-              const SizedBox(width: 16),
+              const SizedBox(width: 14),
               Expanded(
-                child: Text(
-                  widget.measurement.name,
-                  style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w900, color: Colors.black87)
-                )
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      widget.measurement.name,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.w800,
+                        color: Color(0xFF0F172A),
+                        height: 1.2,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Row(
+                      children: [
+                        Icon(
+                          Icons.phone_rounded,
+                          size: 16,
+                          color: hasPhone
+                          ? Colors.green.shade700
+                          : Colors.redAccent,
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            hasPhone
+                            ? widget.measurement.phone
+                            : "No Phone Number",
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 14.5,
+                              color: hasPhone
+                              ? const Color(0xFF334155)
+                              : Colors.redAccent,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
               ),
             ],
           ),
-          const Padding(padding: EdgeInsets.only(top: 16), child: Divider(height: 1, thickness: 1)),
-          const SizedBox(height: 16),
-          Row(
-            children: [
-              const Icon(Icons.phone_rounded, size: 28, color: Colors.green),
-              const SizedBox(width: 12),
-              Text(
-                hasPhone ? widget.measurement.phone : "No Phone Number",
-                style: TextStyle(fontSize: 18, color: hasPhone ? Colors.black87 : Colors.red, fontWeight: FontWeight.w600)
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              const Icon(Icons.location_on_rounded, size: 28, color: Colors.orange),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Text(
-                  widget.measurement.address.isNotEmpty ? widget.measurement.address : "No Address Provided",
-                  style: const TextStyle(fontSize: 18, color: Colors.black87, fontWeight: FontWeight.w500)
-                )
-              ),
-            ],
-          ),
+          if (widget.measurement.address.trim().isNotEmpty) ...[
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              child: Divider(height: 1, color: Colors.grey.shade200),
+            ),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(
+                  Icons.location_on_rounded,
+                  size: 18,
+                  color: Colors.orange.shade700,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    widget.measurement.address,
+                    style: TextStyle(
+                      fontSize: 14.5,
+                      color: Colors.grey.shade700,
+                      fontWeight: FontWeight.w500,
+                      height: 1.35,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
         ],
       ),
     );
@@ -280,75 +414,196 @@ class _SetPricePageState extends State<SetPricePage> {
   // UI: EXISTING AGREEMENT RECEIPT
   // ==========================================
   Widget _buildExistingDataReceipt() {
+    final String storedMessage =
+    existingAgreement?['sentMessage']?.toString() ?? 'No message stored';
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Row(
-          children: [
-            Icon(Icons.check_circle, color: Colors.green, size: 30),
-            SizedBox(width: 10),
-            Text("Fixed Prices Saved", style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: Colors.green)),
-          ],
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+          decoration: BoxDecoration(
+            color: Colors.green.shade50,
+            borderRadius: BorderRadius.circular(30),
+            border: Border.all(color: Colors.green.shade200),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.verified_rounded,
+                   color: Colors.green.shade700, size: 19),
+                   const SizedBox(width: 6),
+                   Text(
+                     "Fixed Prices Saved",
+                     style: TextStyle(
+                       fontSize: 14,
+                       fontWeight: FontWeight.w700,
+                       color: Colors.green.shade800,
+                     ),
+                   ),
+            ],
+          ),
         ),
         const SizedBox(height: 12),
         Container(
           width: double.infinity,
-          padding: const EdgeInsets.all(20),
+          padding: const EdgeInsets.all(18),
           decoration: BoxDecoration(
             color: Colors.white,
-            borderRadius: BorderRadius.circular(16),
-            boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.05), blurRadius: 10)],
-            border: Border.all(color: Colors.green.shade400, width: 2),
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: Colors.green.shade200, width: 1.4),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withOpacity(0.04),
+                blurRadius: 14,
+                offset: const Offset(0, 6),
+              ),
+            ],
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text("Agreed Items:", style: TextStyle(fontWeight: FontWeight.bold, color: Colors.grey, fontSize: 16)),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    "AGREED ITEMS",
+                    style: TextStyle(
+                      fontWeight: FontWeight.w800,
+                      color: Colors.grey.shade600,
+                      fontSize: 12,
+                      letterSpacing: 0.8,
+                    ),
+                  ),
+                  Text(
+                    "${items.length} ${items.length == 1 ? 'item' : 'items'}",
+                    style: TextStyle(
+                      fontWeight: FontWeight.w600,
+                      color: Colors.indigo.shade600,
+                      fontSize: 12.5,
+                    ),
+                  ),
+                ],
+              ),
               const SizedBox(height: 12),
-              ...items.map((item) => Padding(
-                padding: const EdgeInsets.only(bottom: 12.0),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              ...items.asMap().entries.map((entry) {
+                final idx = entry.key;
+                final item = entry.value;
+                return Column(
                   children: [
-                    Text("• ${item.selectedType}", style: const TextStyle(fontSize: 20, color: Colors.black87)),
-                    Text("₹ ${item.priceController.text}", style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: Colors.black)),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 8),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 8,
+                            height: 8,
+                            decoration: BoxDecoration(
+                              color: Colors.indigo.shade400,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              item.selectedType,
+                              style: const TextStyle(
+                                fontSize: 16.5,
+                                fontWeight: FontWeight.w600,
+                                color: Color(0xFF1E293B),
+                              ),
+                            ),
+                          ),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: Colors.indigo.shade50,
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Text(
+                              "₹ ${item.priceController.text}",
+                              style: TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w800,
+                                color: Colors.indigo.shade900,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (idx < items.length - 1)
+                      Divider(height: 1, color: Colors.grey.shade100),
                   ],
-                ),
-              )).toList(),
-
-              const Divider(height: 30, thickness: 2),
-
-
-              const SizedBox(height: 24),
-              const Text("Message Sent to Customer:", style: TextStyle(fontWeight: FontWeight.bold, color: Colors.grey, fontSize: 16)),
-              const SizedBox(height: 8),
+                );
+              }),
+              const SizedBox(height: 16),
+              Divider(height: 1, color: Colors.grey.shade200),
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  Icon(Icons.sms_outlined,
+                       size: 16, color: Colors.indigo.shade600),
+                  const SizedBox(width: 6),
+                  Text(
+                    "MESSAGE SENT TO CUSTOMER",
+                    style: TextStyle(
+                      fontWeight: FontWeight.w800,
+                      color: Colors.grey.shade600,
+                      fontSize: 12,
+                      letterSpacing: 0.8,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
               Container(
                 width: double.infinity,
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(color: Colors.indigo.shade50, borderRadius: BorderRadius.circular(12), border: Border.all(color: Colors.indigo.shade100)),
-                child: Text(
-                  existingAgreement!['sentMessage'] ?? 'No message stored',
-                  style: TextStyle(fontStyle: FontStyle.italic, fontSize: 16, height: 1.5, color: Colors.indigo.shade900),
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF1F5F9),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: Colors.indigo.withOpacity(0.12)),
                 ),
-              )
+                child: Text(
+                  storedMessage,
+                  style: const TextStyle(
+                    fontSize: 14.5,
+                    height: 1.5,
+                    color: Color(0xFF1E293B),
+                  ),
+                ),
+              ),
             ],
           ),
         ),
-        const SizedBox(height: 20),
-
-        // BIG EDIT BUTTON
+        const SizedBox(height: 18),
         SizedBox(
           width: double.infinity,
-          height: 60,
+          height: 54,
           child: OutlinedButton.icon(
             onPressed: () => setState(() => isEditing = true),
-            icon: const Icon(Icons.edit_document, size: 28, color: Colors.indigo),
-            label: const Text("EDIT PRICES", style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: Colors.indigo)),
-            style: OutlinedButton.styleFrom(
-              side: const BorderSide(color: Colors.indigo, width: 2),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-            ),
+            icon: Icon(Icons.edit_rounded,
+                       size: 22, color: Colors.indigo.shade700),
+                       label: Text(
+                         "EDIT PRICES",
+                         style: TextStyle(
+                           fontSize: 16,
+                           fontWeight: FontWeight.w800,
+                           color: Colors.indigo.shade700,
+                           letterSpacing: 0.6,
+                         ),
+                       ),
+                       style: OutlinedButton.styleFrom(
+                         backgroundColor: Colors.white,
+                         side: BorderSide(color: Colors.indigo.shade300, width: 1.6),
+                         shape: RoundedRectangleBorder(
+                           borderRadius: BorderRadius.circular(16),
+                         ),
+                       ),
           ),
         ),
       ],
@@ -359,107 +614,119 @@ class _SetPricePageState extends State<SetPricePage> {
   // UI: NEW / EDIT AGREEMENT FORM
   // ==========================================
   Widget _buildForm(bool hasPhone) {
+    final String shopName = _setting('shopName', _defaultShopName);
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(existingAgreement == null ? "Set New Prices" : "Edit Prices",
-             style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: Colors.indigo)
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text(
+              existingAgreement == null ? "Set New Prices" : "Edit Prices",
+              style: const TextStyle(
+                fontSize: 19,
+                fontWeight: FontWeight.w800,
+                color: Color(0xFF0F172A),
+              ),
+            ),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              decoration: BoxDecoration(
+                color: Colors.indigo.shade50,
+                borderRadius: BorderRadius.circular(20),
+              ),
+              child: Text(
+                "${items.length} ${items.length == 1 ? 'item' : 'items'}",
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w700,
+                  color: Colors.indigo.shade700,
+                ),
+              ),
+            ),
+          ],
         ),
-        const SizedBox(height: 16),
+        const SizedBox(height: 12),
 
-        // ListView.builder(
-        //   shrinkWrap: true,
-        //   physics: const NeverScrollableScrollPhysics(),
-        //   itemCount: items.length,
-        //   itemBuilder: (context, index) {
-        //     return Container(
-        //       margin: const EdgeInsets.only(bottom: 16),
-        //       padding: const EdgeInsets.all(16),
-        //       decoration: BoxDecoration(
-        //         color: Colors.white,
-        //         borderRadius: BorderRadius.circular(16),
-        //         border: Border.all(color: Colors.grey.shade400, width: 1.5),
-        //         boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.03), blurRadius: 5)]
-        //       ),
-        //       child: Row(
-        //         children: [
-        //           Expanded(
-        //             flex: 4,
-        //             child: DropdownButtonFormField<String>(
-        //               value: items[index].selectedType,
-        //               style: const TextStyle(fontSize: 18, color: Colors.black),
-        //               decoration: const InputDecoration(
-        //                 labelText: "Material",
-        //                 labelStyle: TextStyle(fontSize: 18),
-        //                 border: OutlineInputBorder(),
-        //                 contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 16)
-        //               ),
-        //               items: itemTypes.map((type) => DropdownMenuItem(value: type, child: Text(type, style: const TextStyle(fontSize: 18)))).toList(),
-        //               onChanged: (val) { if (val != null) setState(() => items[index].selectedType = val); },
-        //             ),
-        //           ),
-        //           const SizedBox(width: 12),
-        //           Expanded(
-        //             flex: 4,
-        //             child: TextFormField(
-        //               controller: items[index].priceController,
-        //               keyboardType: TextInputType.number,
-        //               style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
-        //               decoration: const InputDecoration(
-        //                 labelText: "Price (₹)",
-        //                 labelStyle: TextStyle(fontSize: 18),
-        //                 prefixIcon: Icon(Icons.currency_rupee, size: 20),
-        //                 border: OutlineInputBorder(),
-        //                 contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 16)
-        //               ),
-        //             ),
-        //           ),
-        //           IconButton(
-        //             icon: const Icon(Icons.remove_circle, color: Colors.red, size: 32),
-        //             onPressed: () => _removeItem(index),
-        //           )
-        //         ],
-        //       ),
-        //     );
-        //   },
-        // ),
         ListView.builder(
           shrinkWrap: true,
           physics: const NeverScrollableScrollPhysics(),
           itemCount: items.length,
           itemBuilder: (context, index) {
             return Container(
-              margin: const EdgeInsets.only(bottom: 16),
-              padding: const EdgeInsets.all(12), // Slightly reduced padding
+              margin: const EdgeInsets.only(bottom: 12),
+              padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
                 color: Colors.white,
                 borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: Colors.grey.shade400, width: 1.5),
-                boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.03), blurRadius: 5)]
+                border: Border.all(color: Colors.grey.shade200, width: 1.2),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withOpacity(0.03),
+                    blurRadius: 8,
+                    offset: const Offset(0, 3),
+                  ),
+                ],
               ),
               child: Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
                   Expanded(
-                    flex: 5, // Given slightly more space to the material name
+                    flex: 5,
                     child: DropdownButtonFormField<String>(
-                      isExpanded: true, // 🔥 THIS FIXES THE OVERFLOW
+                      isExpanded: true,
                       value: items[index].selectedType,
-                      style: const TextStyle(fontSize: 16, color: Colors.black), // Reduced to 16 for better fit
-                      decoration: const InputDecoration(
-                        labelText: "Material",
-                        labelStyle: TextStyle(fontSize: 16),
-                        border: OutlineInputBorder(),
-                        contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 16)
+                      style: const TextStyle(
+                        fontSize: 15.5,
+                        color: Color(0xFF0F172A),
+                        fontWeight: FontWeight.w600,
                       ),
-                      items: itemTypes.map((type) => DropdownMenuItem(
-                        value: type,
-                        child: Text(
-                          type,
-                          style: const TextStyle(fontSize: 16),
-                          overflow: TextOverflow.ellipsis, // 🔥 Ensures long text adds "..." instead of overflowing
-                        )
-                      )).toList(),
-                      onChanged: (val) { if (val != null) setState(() => items[index].selectedType = val); },
+                      decoration: InputDecoration(
+                        labelText: "Material",
+                        labelStyle: TextStyle(
+                          fontSize: 14,
+                          color: Colors.grey.shade600,
+                        ),
+                        filled: true,
+                        fillColor: const Color(0xFFF8FAFC),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          borderSide: BorderSide(color: Colors.grey.shade300),
+                        ),
+                        enabledBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          borderSide: BorderSide(color: Colors.grey.shade300),
+                        ),
+                        focusedBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          borderSide: BorderSide(
+                            color: Colors.indigo.shade500,
+                            width: 1.6,
+                          ),
+                        ),
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 14,
+                        ),
+                      ),
+                      items: itemTypes
+                      .map(
+                        (type) => DropdownMenuItem(
+                          value: type,
+                          child: Text(
+                            type,
+                            style: const TextStyle(fontSize: 15.5),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      )
+                      .toList(),
+                      onChanged: (val) {
+                        if (val != null) {
+                          setState(() => items[index].selectedType = val);
+                        }
+                      },
                     ),
                   ),
                   const SizedBox(width: 8),
@@ -467,105 +734,214 @@ class _SetPricePageState extends State<SetPricePage> {
                     flex: 4,
                     child: TextFormField(
                       controller: items[index].priceController,
-                      keyboardType: TextInputType.number,
-                      style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-                      decoration: const InputDecoration(
+                      keyboardType:
+                      const TextInputType.numberWithOptions(decimal: true),
+                      style: const TextStyle(
+                        fontSize: 16.5,
+                        fontWeight: FontWeight.w700,
+                        color: Color(0xFF0F172A),
+                      ),
+                      decoration: InputDecoration(
                         labelText: "Price",
-                        labelStyle: TextStyle(fontSize: 16),
-                        prefixIcon: Icon(Icons.currency_rupee, size: 18),
-                        border: OutlineInputBorder(),
-                        contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 16)
+                        labelStyle: TextStyle(
+                          fontSize: 14,
+                          color: Colors.grey.shade600,
+                        ),
+                        prefixIcon: const Icon(
+                          Icons.currency_rupee_rounded,
+                          size: 17,
+                        ),
+                        prefixIconConstraints:
+                        const BoxConstraints(minWidth: 32),
+                        filled: true,
+                        fillColor: const Color(0xFFF8FAFC),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          borderSide: BorderSide(color: Colors.grey.shade300),
+                        ),
+                        enabledBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          borderSide: BorderSide(color: Colors.grey.shade300),
+                        ),
+                        focusedBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          borderSide: BorderSide(
+                            color: Colors.indigo.shade500,
+                            width: 1.6,
+                          ),
+                        ),
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 14,
+                        ),
                       ),
                     ),
                   ),
-                  const SizedBox(width: 4),
-                  // Adjusted icon button to take less horizontal space
+                  const SizedBox(width: 6),
                   IconButton(
                     padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints(), // Removes default wide padding
-                    icon: const Icon(Icons.remove_circle, color: Colors.red, size: 30),
+                    constraints:
+                    const BoxConstraints(minWidth: 34, minHeight: 34),
+                    tooltip: "Remove item",
+                    icon: Icon(
+                      Icons.remove_circle_rounded,
+                      color: items.length > 1
+                      ? Colors.redAccent
+                      : Colors.grey.shade300,
+                      size: 28,
+                    ),
                     onPressed: () => _removeItem(index),
-                  )
+                  ),
                 ],
               ),
             );
           },
         ),
 
-
-        TextButton.icon(
-          onPressed: _addItem,
-          icon: const Icon(Icons.add_circle, color: Colors.indigo, size: 28),
-          label: const Text("Add Another Material", style: TextStyle(color: Colors.indigo, fontWeight: FontWeight.bold, fontSize: 18)),
+        const SizedBox(height: 4),
+        SizedBox(
+          width: double.infinity,
+          child: OutlinedButton.icon(
+            onPressed: _addItem,
+            icon: Icon(Icons.add_circle_outline_rounded,
+                       color: Colors.indigo.shade700, size: 22),
+                       label: Text(
+                         "Add Another Material",
+                         style: TextStyle(
+                           color: Colors.indigo.shade700,
+                           fontWeight: FontWeight.w700,
+                           fontSize: 15.5,
+                         ),
+                       ),
+                       style: OutlinedButton.styleFrom(
+                         padding: const EdgeInsets.symmetric(vertical: 13),
+                         backgroundColor: Colors.indigo.withOpacity(0.04),
+                         side: BorderSide(
+                           color: Colors.indigo.withOpacity(0.25),
+                           width: 1.2,
+                         ),
+                         shape: RoundedRectangleBorder(
+                           borderRadius: BorderRadius.circular(14),
+                         ),
+                       ),
+          ),
         ),
 
-        const SizedBox(height: 20),
-        const Divider(thickness: 2),
-        const SizedBox(height: 10),
+        const SizedBox(height: 18),
 
         if (hasPhone)
           Container(
             decoration: BoxDecoration(
               color: sendSms ? Colors.green.shade50 : Colors.white,
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: sendSms ? Colors.green : Colors.grey.shade300, width: 2)
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(
+                color: sendSms ? Colors.green.shade400 : Colors.grey.shade300,
+                width: 1.4,
+              ),
             ),
-            child: CheckboxListTile(
+            child: SwitchListTile(
               value: sendSms,
-              activeColor: Colors.green,
-              title: const Text("Send Confirmation SMS to Customer", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18)),
-              subtitle: const Text("Sends a clear receipt message to avoid misunderstandings.", style: TextStyle(fontSize: 14)),
-              onChanged: (val) => setState(() => sendSms = val ?? true),
-              controlAffinity: ListTileControlAffinity.leading,
+              activeColor: Colors.green.shade700,
+              title: const Text(
+                "Send Confirmation SMS",
+                style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15.5),
+              ),
+              subtitle: Text(
+                "Sends price receipt signed by \"$shopName\".",
+                style: TextStyle(fontSize: 13, color: Colors.grey.shade700),
+              ),
+              secondary: Icon(
+                Icons.sms_rounded,
+                color: sendSms ? Colors.green.shade700 : Colors.grey,
+              ),
+              onChanged: (val) => setState(() => sendSms = val),
             ),
-          ),
-
-          if (!hasPhone)
+          )
+          else
             Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(color: Colors.orange.shade50, borderRadius: BorderRadius.circular(12), border: Border.all(color: Colors.orange)),
-              child: const Row(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: Colors.orange.shade50,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: Colors.orange.shade300),
+              ),
+              child: Row(
                 children: [
-                  Icon(Icons.warning_amber_rounded, color: Colors.orange, size: 30),
-                  SizedBox(width: 12),
-                  Expanded(child: Text("Cannot send SMS: No phone number provided for this customer.", style: TextStyle(color: Colors.orange, fontSize: 16, fontWeight: FontWeight.bold))),
+                  Icon(Icons.warning_amber_rounded,
+                       color: Colors.orange.shade800, size: 26),
+                       const SizedBox(width: 10),
+                       Expanded(
+                         child: Text(
+                           "Cannot send SMS: No phone number provided for this customer.",
+                           style: TextStyle(
+                             color: Colors.orange.shade900,
+                             fontSize: 14,
+                             fontWeight: FontWeight.w600,
+                           ),
+                         ),
+                       ),
                 ],
               ),
             ),
 
-            const SizedBox(height: 30),
+            const SizedBox(height: 22),
 
             SizedBox(
               width: double.infinity,
-              height: 65, // Very large touch target
+              height: 56,
               child: ElevatedButton.icon(
                 onPressed: _handleAgreeAndSave,
-                icon: const Icon(Icons.handshake_rounded, color: Colors.white, size: 32),
-                label: Text(existingAgreement == null ? "SAVE AGREEMENT" : "UPDATE AGREEMENT", style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: Colors.white, letterSpacing: 1.2)),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: Colors.indigo,
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                  elevation: 4
-                ),
+                icon: const Icon(Icons.handshake_rounded,
+                                 color: Colors.white, size: 24),
+                                 label: Text(
+                                   existingAgreement == null
+                                   ? "SAVE AGREEMENT"
+                                   : "UPDATE AGREEMENT",
+                                   style: const TextStyle(
+                                     fontSize: 16.5,
+                                     fontWeight: FontWeight.w800,
+                                     color: Colors.white,
+                                     letterSpacing: 0.8,
+                                   ),
+                                 ),
+                                 style: ElevatedButton.styleFrom(
+                                   backgroundColor: Colors.indigo.shade700,
+                                   shape: RoundedRectangleBorder(
+                                     borderRadius: BorderRadius.circular(16),
+                                   ),
+                                   elevation: 2,
+                                 ),
               ),
             ),
 
-            // If editing, allow them to cancel and go back to the receipt view
             if (existingAgreement != null) ...[
-              const SizedBox(height: 16),
+              const SizedBox(height: 10),
               SizedBox(
                 width: double.infinity,
-                height: 55,
+                height: 46,
                 child: TextButton(
                   onPressed: () => setState(() {
-                    _populateItemsList(jsonDecode(existingAgreement!['priceListJson'])); // Revert to saved data
+                    _populateItemsList(
+                      jsonDecode(existingAgreement!['priceListJson']),
+                    );
                     isEditing = false;
                   }),
-                  child: const Text("Cancel Edit", style: TextStyle(fontSize: 18, color: Colors.grey, fontWeight: FontWeight.bold)),
+                  child: Text(
+                    "Cancel Edit",
+                    style: TextStyle(
+                      fontSize: 15.5,
+                      color: Colors.grey.shade600,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
                 ),
-              )
-            ]
+              ),
+            ],
       ],
     );
   }
+}
+
+extension _SlateColorHelper on Colors {
+  static Color slateGray(BuildContext context) => const Color(0xFF334155);
 }

@@ -1,6 +1,8 @@
-
+import 'dart:io';
 import 'package:flutter/material.dart';
 
+import '../db_helper.dart';
+import 'app_settings_page.dart';
 import 'view_report.dart';
 import 'dismantle_page.dart';
 import 'import_page.dart';
@@ -24,29 +26,99 @@ class HomePage extends StatefulWidget {
 }
 
 class _HomePageState extends State<HomePage> {
+  JsonMap _appSettings = {};
+  int _settingsVersion = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadAppSettings();
+  }
+
+  Future<void> _loadAppSettings() async {
+    final settings = await DBHelper.getAppSettings();
+    if (!mounted) return;
+    setState(() {
+      _appSettings = settings;
+      _settingsVersion++;
+    });
+  }
+
+  String _setting(String key, String fallback) {
+    final val = _appSettings[key]?.toString().trim() ?? '';
+    return val.isNotEmpty ? val : fallback;
+  }
+
+  File? _savedImageFile(String key) {
+    final path = _appSettings[key]?.toString().trim() ?? '';
+    if (path.isEmpty) return null;
+    final file = File(path);
+    return file.existsSync() ? file : null;
+  }
+
+  Future<void> _openAppSettings() async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => const AppSettingsPage()),
+    );
+    if (mounted) {
+      await _loadAppSettings();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
+    final String shopName = _setting('shopName', 'Asha Grill House');
+    final File? appIconFile = _savedImageFile('appIcon');
+    final File? ownerPhotoFile = _savedImageFile('ownerPhoto');
+
     return Scaffold(
       appBar: AppBar(
-        title: const Text(
-          "Asha Grill House",
-          style: TextStyle(fontWeight: FontWeight.bold, color: Colors.white, letterSpacing: 0.5),
+        title: Row(
+          children: [
+            if (appIconFile != null) ...[
+              ClipRRect(
+                borderRadius: BorderRadius.circular(6),
+                child: Image.file(
+                  appIconFile,
+                  width: 28,
+                  height: 28,
+                  fit: BoxFit.cover,
+                  errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                ),
+              ),
+              const SizedBox(width: 10),
+            ],
+            Expanded(
+              child: Text(
+                shopName,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontWeight: FontWeight.bold,
+                  color: Colors.white,
+                  letterSpacing: 0.5,
+                ),
+              ),
+            ),
+          ],
         ),
         backgroundColor: Colors.deepOrange,
         foregroundColor: Colors.white,
           elevation: 0,
           actions: [
-            // 🖼️ Owner's Image at the top right
+            // Owner's Image at the top right (custom saved photo or default asset)
             Builder(
               builder: (context) {
                 return Padding(
                   padding: const EdgeInsets.only(right: 16.0),
                   child: GestureDetector(
                     onTap: () => Scaffold.of(context).openDrawer(),
-                    child: const CircleAvatar(
+                    child: CircleAvatar(
                       radius: 18,
                       backgroundColor: Colors.white24,
-                      backgroundImage: AssetImage('assets/images/admin.png'), // Loads owner image from assets
+                      backgroundImage: ownerPhotoFile != null
+                      ? FileImage(ownerPhotoFile) as ImageProvider
+                      : const AssetImage('assets/images/admin.png'),
                     ),
                   ),
                 );
@@ -55,55 +127,79 @@ class _HomePageState extends State<HomePage> {
           ],
       ),
       drawer: _buildModernDrawer(context),
-      body: const SafeArea(
-        child: PaymentPage(),
+      body: SafeArea(
+        child: PaymentPage(refreshToken: _settingsVersion),
       ),
     );
   }
 
-  // 🔥 Completely Redesigned Modern Drawer
+  // Completely Redesigned Modern Drawer
   Widget _buildModernDrawer(BuildContext context) {
+    final File? appLogoFile = _savedImageFile('appLogo');
+    final File? appBannerFile = _savedImageFile('appBanner');
+
     return Drawer(
       backgroundColor: const Color(0xFFF8FAFC),
       child: Column(
         children: [
-          // 🖼️ Unified Drawer Header (Logo Only)
+          // Unified Drawer Header (Banner Background + Wide Logo)
           Container(
             width: double.infinity,
-            padding: const EdgeInsets.only(top: 60, bottom: 30, left: 24, right: 24),
+            padding: const EdgeInsets.only(top: 60, bottom: 28, left: 20, right: 20),
             decoration: BoxDecoration(
-              gradient: LinearGradient(
+              gradient: appBannerFile == null
+              ? LinearGradient(
                 colors: [Colors.deepOrange.shade400, Colors.deepOrange.shade800],
                 begin: Alignment.topLeft,
                 end: Alignment.bottomRight,
-              ),
+              )
+              : null,
+              image: appBannerFile != null
+              ? DecorationImage(
+                image: FileImage(appBannerFile),
+                fit: BoxFit.cover,
+                colorFilter: ColorFilter.mode(
+                  Colors.black.withOpacity(0.32),
+                  BlendMode.darken,
+                ),
+              )
+              : null,
             ),
             child: Column(
               children: [
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                   decoration: BoxDecoration(
-                    color: Colors.white,
+                    color: Colors.white.withOpacity(0.95),
                     borderRadius: BorderRadius.circular(16),
                     boxShadow: [
-                      BoxShadow(color: Colors.black.withOpacity(0.2), blurRadius: 15, offset: const Offset(0, 5))
+                      BoxShadow(
+                        color: Colors.black.withOpacity(0.2),
+                        blurRadius: 15,
+                        offset: const Offset(0, 5),
+                      ),
                     ],
                   ),
                   child: ClipRRect(
                     borderRadius: BorderRadius.circular(8),
-                    child: Image.asset(
-                      'assets/images/logo.png',
-                      width: 220,
-                      height: 70,
+                    child: appLogoFile != null
+                    ? Image.file(
+                      appLogoFile,
+                      width: double.infinity,
+                      height: 76,
                       fit: BoxFit.contain,
                       errorBuilder: (context, error, stackTrace) {
-                        return const SizedBox(
-                          width: 140,
-                          height: 60,
-                          child: Center(
-                            child: Icon(Icons.handyman_rounded, size: 40, color: Colors.deepOrange),
-                          ),
-                        );
+                        return _buildLogoFallback();
+                      },
+                    )
+                    : Image.asset(
+                      'assets/images/logo.png',
+                      width: double.infinity,
+                      height: 76,
+                      fit: BoxFit.contain,
+                      errorBuilder: (context, error, stackTrace) {
+                        return _buildLogoFallback();
                       },
                     ),
                   ),
@@ -112,13 +208,13 @@ class _HomePageState extends State<HomePage> {
             ),
           ),
 
-          // 📜 Drawer List Items & Introduction
+          // Drawer List Items & Introduction
           Expanded(
             child: ListView(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
               physics: const BouncingScrollPhysics(),
               children: [
-                // 🌟 Beautiful Business Introduction Card (Shortened)
+                // Business Introduction Card
                 _buildIntroCard(),
 
                 const Padding(
@@ -182,12 +278,12 @@ class _HomePageState extends State<HomePage> {
                   title: "Backup Status",
                   onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const BackupStatusPage())),
                 ),
-                // _buildDrawerItem(
-                //   context,
-                //   icon: Icons.explore_rounded,
-                //   title: "Journey",
-                //   onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const DeveloperJourneyPage())),
-                // ),
+                _buildDrawerItem(
+                  context,
+                  icon: Icons.tune_rounded,
+                  title: "App Settings",
+                  onTap: _openAppSettings,
+                ),
                 _buildDrawerItem(
                   context,
                   icon: Icons.display_settings,
@@ -206,7 +302,7 @@ class _HomePageState extends State<HomePage> {
                   child: Divider(color: Color(0xFFE2E8F0), thickness: 1.5),
                 ),
 
-                // ☁️ DATABASE STUDIO
+                // DATABASE STUDIO
                 _buildDrawerItem(
                   context,
                   icon: Icons.storage_rounded,
@@ -216,7 +312,7 @@ class _HomePageState extends State<HomePage> {
                   onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => DbStudioPage())),
                 ),
 
-                // 🗑️ FACTORY RESET
+                // FACTORY RESET
                 _buildDrawerItem(
                   context,
                   icon: Icons.delete_forever_rounded,
@@ -229,11 +325,11 @@ class _HomePageState extends State<HomePage> {
             ),
           ),
 
-          // 🏷️ Footer
+          // Footer
           Padding(
             padding: const EdgeInsets.only(bottom: 24.0, top: 8.0),
             child: Text(
-              "App Version 3.3.0",
+              "App Version 3.4.0",
               style: TextStyle(color: Colors.grey.shade500, fontSize: 13, fontWeight: FontWeight.w600),
             ),
           ),
@@ -242,8 +338,29 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  // 🌟 Helper method for the Shortened Introduction Card
+  Widget _buildLogoFallback() {
+    return const SizedBox(
+      width: double.infinity,
+      height: 60,
+      child: Center(
+        child: Icon(Icons.handyman_rounded, size: 40, color: Colors.deepOrange),
+      ),
+    );
+  }
+
+  // Helper method for the Shortened Introduction Card
   Widget _buildIntroCard() {
+    final String shopName = _setting('shopName', 'Asha Grill House').toUpperCase();
+    final String ownerName = _setting('ownerName', 'Biggyan Das');
+    final String shortDescription =
+    _setting('shortDescription', 'Expert Craftsmanship Since 2015');
+    final String shopPhone = _setting('shopPhone', '9932134803');
+    final String shopAddress = _setting('shopAddress', '');
+    final String shopDescription = _setting(
+      'shopDescription',
+      'এখানে শাটার, গ্রিল, উইন্ডো, কলপসিবল গেট, ষ্টীল এর যাবতীয় কাজ সুদক্ষ কারীগর দ্বারা করা হয় এবং অর্ডার অনুযায়ী সাপ্লাই করা হয়।',
+    );
+
     return Container(
       margin: const EdgeInsets.only(bottom: 8, top: 8),
       padding: const EdgeInsets.all(20),
@@ -256,15 +373,15 @@ class _HomePageState extends State<HomePage> {
             color: Colors.deepOrange.withOpacity(0.05),
             blurRadius: 20,
             offset: const Offset(0, 8),
-          )
+          ),
         ],
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text(
-            "ASHA GRILL HOUSE",
-            style: TextStyle(
+          Text(
+            shopName,
+            style: const TextStyle(
               fontSize: 18,
               fontWeight: FontWeight.w900,
               color: Colors.deepOrange,
@@ -272,9 +389,9 @@ class _HomePageState extends State<HomePage> {
             ),
           ),
           const SizedBox(height: 4),
-          const Text(
-            "Expert Craftsmanship Since 2015",
-            style: TextStyle(
+          Text(
+            shortDescription,
+            style: const TextStyle(
               fontSize: 13,
               fontWeight: FontWeight.w600,
               color: Color(0xFF334155),
@@ -287,25 +404,53 @@ class _HomePageState extends State<HomePage> {
             children: [
               Icon(Icons.person, size: 16, color: Colors.deepOrange.shade300),
               const SizedBox(width: 8),
-              const Text(
-                "Biggyan Das",
-                style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
+              Expanded(
+                child: Text(
+                  ownerName,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.bold,
+                    color: Color(0xFF0F172A),
+                  ),
+                ),
               ),
-              const Spacer(),
+              const SizedBox(width: 8),
               Icon(Icons.phone, size: 16, color: Colors.deepOrange.shade300),
               const SizedBox(width: 6),
-              const Text(
-                "9932134803",
-                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Color(0xFF0F172A)),
+              Text(
+                shopPhone,
+                style: const TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: Color(0xFF0F172A),
+                ),
               ),
             ],
           ),
 
+          if (shopAddress.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(Icons.location_on, size: 16, color: Colors.deepOrange.shade300),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    shopAddress,
+                    style: const TextStyle(fontSize: 13, color: Color(0xFF334155), height: 1.3),
+                  ),
+                ),
+              ],
+            ),
+          ],
+
           const SizedBox(height: 12),
 
-          const Text(
-            "Quality iron and steel fabrication in Muragachha with fair pricing, durable design, and on-time service.",
-            style: TextStyle(fontSize: 13, color: Color(0xFF475569), height: 1.4),
+          Text(
+            shopDescription,
+            style: const TextStyle(fontSize: 13, color: Color(0xFF475569), height: 1.4),
             textAlign: TextAlign.justify,
           ),
         ],
@@ -313,7 +458,7 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  // 🛠️ Helper method to build large, easy-to-touch list items
+  // Helper method to build large, easy-to-touch list items
   Widget _buildDrawerItem(
     BuildContext context, {
       required IconData icon,
@@ -347,7 +492,7 @@ class _HomePageState extends State<HomePage> {
                   color: Colors.black.withOpacity(0.02),
                   blurRadius: 5,
                   offset: const Offset(0, 2),
-                )
+                ),
               ],
             ),
             child: Row(

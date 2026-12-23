@@ -1,4 +1,3 @@
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart'; // 👈 IMPORTED FOR EXITING APP
 import 'package:app_links/app_links.dart';
@@ -12,12 +11,15 @@ import 'pages/splash_screen.dart';
 import 'pages/payment_page.dart';
 
 import 'app_updater.dart';
+import 'utils/due_reminder_service.dart';
 //import 'backup_service.dart'; // 1. Import the new file
 
 // 1. Define a Global Navigator Key
 final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
 
-void main() {
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await DueReminderService.initialize(navigatorKey: navigatorKey);
   runApp(const MyApp());
 }
 
@@ -64,19 +66,6 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
     ExpensesPage(),
   ];
 
-  // @override
-  // void initState() {
-  //   super.initState();
-  //   _initDeepLinks();
-  //
-  //   // Start listening to app lifecycle globally
-  //   WidgetsBinding.instance.addObserver(this);
-  //
-  //   // Trigger backup when app completely starts
-  //   _triggerGlobalBackup();
-  // }
-
-
   @override
   void initState() {
     super.initState();
@@ -85,20 +74,17 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
     // Start listening to app lifecycle globally
     WidgetsBinding.instance.addObserver(this);
 
-    // Trigger backup when app completely starts
-    //_triggerGlobalBackup();
-
-    // // 2. Trigger the silent backup when the app opens
-    //BackupService.autoBackupOnAppOpen();
+    // 🔴 ADD THIS: Check for updates as soon as the main screen loads
+    // WidgetsBinding.instance.addPostFrameCallback((_) {
+    //   AppUpdater.checkForUpdate(context);
+    // });
 
     // 🔴 ADD THIS: Check for updates as soon as the main screen loads
     WidgetsBinding.instance.addPostFrameCallback((_) {
       AppUpdater.checkForUpdate(context);
+      DueReminderService.openPendingIfNeeded(); // 👈 ADD THIS LINE
     });
   }
-
-
-
 
   @override
   void dispose() {
@@ -106,14 +92,6 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
-
-  // Trigger backup when app comes back from background
-  // @override
-  // void didChangeAppLifecycleState(AppLifecycleState state) {
-  //   if (state == AppLifecycleState.resumed) {
-  //     _triggerGlobalBackup();
-  //   }
-  // }
 
   // This function handles the deep link logic
   void _initDeepLinks() {
@@ -137,38 +115,6 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
     }
   }
 
-  // The global backup runner
-  // Future<void> _triggerGlobalBackup() async {
-  //   print("==================STARTING AUTO BACKUP======================");
-  //   BackupStatus status = await AutoBackupService.checkAndRunDailyBackup();
-  //
-  //   if (!mounted) return;
-  //
-  //   // Show a small message ONLY on brand new success
-  //   if (status == BackupStatus.success) {
-  //     ScaffoldMessenger.of(context).showSnackBar(
-  //       SnackBar(
-  //         content: const Row(
-  //           children: [
-  //             Icon(Icons.check_circle_outline, color: Colors.white),
-  //             SizedBox(width: 12),
-  //             Text("Daily backup saved to Cloud!"),
-  //           ],
-  //         ),
-  //         backgroundColor: Colors.teal,
-  //         behavior: SnackBarBehavior.floating,
-  //         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-  //         duration: const Duration(seconds: 4),
-  //       ),
-  //     );
-  //     print("==================== SUCCESS BACKUP =========================");
-  //   }
-  //   else
-  //   {
-  //     print("==================== ERROR BACKUP =========================");
-  //   }
-  // }
-
   @override
   Widget build(BuildContext context) {
     // 👈 NEW: Wrap the entire Scaffold in a PopScope
@@ -180,14 +126,15 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
         DateTime now = DateTime.now();
         if (currentBackPressTime == null ||
           now.difference(currentBackPressTime!) > const Duration(seconds: 2)) {
-
           currentBackPressTime = now;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: const Text("Press back again to close app"),
             backgroundColor: Colors.black87,
             behavior: SnackBarBehavior.floating,
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(10),
+            ),
             duration: const Duration(seconds: 2),
           ),
         );
@@ -211,7 +158,6 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
           child: BottomNavigationBar(
             currentIndex: index,
             elevation: 0,
-
             backgroundColor: Colors.white,
 
             // CHANGED: Dark colors so the text is visible on white background

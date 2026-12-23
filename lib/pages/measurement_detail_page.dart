@@ -293,28 +293,42 @@ class _MeasurementDetailPageState extends State<MeasurementDetailPage> {
                             if (sendSMS && widget.measurement.phone.isNotEmpty) {
                               await Future.delayed(const Duration(milliseconds: 400));
 
-                              String? status = await DBHelper.getStatus();
-                              String msg;
+                              final settings = await DBHelper.getAppSettings();
+                              final String savedShopName = settings['shopName']?.toString().trim() ?? '';
+                        final String shopName =
+                        savedShopName.isNotEmpty ? savedShopName : 'Asha Grill House';
 
-                              if (status == "active") {
-                                msg = "Dear ${widget.measurement.name}\nWe have received your advance payment of Rs. $amount. Thank you!\n\n- Asha Grill House\nView details: https://ashagrillhouse.github.io/site/bill.html?q=${widget.measurement.phone.replaceAll(RegExp(r'\D'), '').substring(widget.measurement.phone.replaceAll(RegExp(r'\D'), '').length - 10)}";
-                              } else {
-                                msg = "Dear ${widget.measurement.name}\nWe have received your advance payment of Rs. $amount. Thank you!\n\n- Asha Grill House";
-                              }
+                        String? status = await DBHelper.getStatus();
+                        String msg;
 
-                              String nowStr =
-                              "${DateTime.now().day}-${DateTime.now().month}-${DateTime.now().year} "
-                              "${DateTime.now().hour}:${DateTime.now().minute}";
+                        final String digits = widget.measurement.phone.replaceAll(RegExp(r'\D'), '');
+                        final String last10 =
+                        digits.length >= 10 ? digits.substring(digits.length - 10) : digits;
 
-                                // 2. Save message to Local DB FIRST
-                                if (newCust.id != null) {
-                                  await DBHelper.insertMessage(newCust.id!, msg, nowStr);
-                                } else {
-                                  print("Error: Customer ID is missing!");
-                                }
+                        if (status == "active") {
+                          msg = "Dear ${widget.measurement.name}\n"
+                          "We have received your advance payment of Rs. $amount. Thank you!\n\n"
+                          "- $shopName\n"
+                          "View details: https://ashagrillhouse.github.io/site/bill.html?q=$last10";
+                        } else {
+                          msg = "Dear ${widget.measurement.name}\n"
+                          "We have received your advance payment of Rs. $amount. Thank you!\n\n"
+                          "- $shopName";
+                        }
 
-                                // 3. Open SMS App LAST
-                                await SmsHelper.sendSMS(phone: widget.measurement.phone, message: msg);
+                        String nowStr =
+                        "${DateTime.now().day}-${DateTime.now().month}-${DateTime.now().year} "
+                        "${DateTime.now().hour}:${DateTime.now().minute}";
+
+                          // 2. Save message to Local DB FIRST
+                          if (newCust.id != null) {
+                            await DBHelper.insertMessage(newCust.id!, msg, nowStr);
+                          } else {
+                            debugPrint("Error: Customer ID is missing!");
+                          }
+
+                          // 3. Open SMS App LAST
+                          await SmsHelper.sendSMS(phone: widget.measurement.phone, message: msg);
                             }
 
 

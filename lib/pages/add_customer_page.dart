@@ -513,55 +513,45 @@ Future<String> getDir() async {
         // ========================================================
         BackupService.autoBackupOnAppOpen();
 
-        if (sendSms && customerPhone.isNotEmpty && dueAmount > 0) {
-          String? status = await DBHelper.getStatus();
 
+
+
+        if (sendSms && customerPhone.isNotEmpty && dueAmount > 0) {
+          final settings = await DBHelper.getAppSettings();
+          final String savedShopName = settings['shopName']?.toString().trim() ?? '';
+          final String shopName =
+          savedShopName.isNotEmpty ? savedShopName : 'Asha Grill House';
+
+          String? status = await DBHelper.getStatus();
           String msg;
+
+          final String digits = customerPhone.replaceAll(RegExp(r'\D'), '');
+          final String last10 =
+          digits.length >= 10 ? digits.substring(digits.length - 10) : digits;
 
           // 2. Check if status is "active"
           if (status == "active") {
-
-            // Message for Active Status
             msg = "Dear $customerName\nYour bill is generated. "
-            "Your current due is Rs. ${dueAmount}. "
-            "If any queries, contact us.\n\n- Asha Grill House\n"
-            "View details: https://ashagrillhouse.github.io/site/bill.html?q=${customerPhone.replaceAll(RegExp(r'\D'), '').substring(customerPhone.replaceAll(RegExp(r'\D'), '').length - 10)}";
-
-          }
-          else {
-            // 3. Message for Inactive or any other status
+            "Your current due is Rs. $dueAmount. "
+            "If any queries, contact us.\n\n- $shopName\n"
+            "View details: https://ashagrillhouse.github.io/site/bill.html?q=$last10";
+          } else {
             msg = "Dear $customerName\nYour bill is generated. "
-            "Your current due is Rs. ${dueAmount}. "
-            "If any queries, contact us.\n\n- Asha Grill House";
+            "Your current due is Rs. $dueAmount. "
+            "If any queries, contact us.\n\n- $shopName";
           }
-
-
-
-          // await SmsHelper.sendSMS(
-          //   phone: customerPhone,
-          //   message: msg,
-          // );
-          //
-          // await DBHelper.insertMessage(generatedId,msg,now);
-
-
-          // ✅ NEW ORDER
 
           // 1. Save message to Local Database FIRST
           await DBHelper.insertMessage(generatedId, msg, now);
 
-          // (Removed BackupService from here, it's now above the if statement)
-
-          // 3. Open SMS App LAST
+          // 2. Open SMS App LAST
           await SmsHelper.sendSMS(
             phone: customerPhone,
             message: msg,
           );
 
-
-          print("SMS sent Successfully");
+          debugPrint("SMS sent Successfully");
         }
-
 
 
 

@@ -1,29 +1,39 @@
-
 import 'dart:io';
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
-import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
 
 import '../db_helper.dart';
+import 'order_history_page.dart';
 
 class OrderPage extends StatefulWidget {
-  const OrderPage({Key? key}) : super(key: key);
+  final int refreshToken;
+
+  const OrderPage({
+    super.key,
+    this.refreshToken = 0,
+  });
 
   @override
   State<OrderPage> createState() => _OrderPageState();
 }
 
 class _OrderPageState extends State<OrderPage> {
-  List<Map<String, dynamic>> _currentOrders = [];
+  // Default Fallback Values
+  static const String _defaultShopName = 'Asha Grill House';
+  static const String _defaultOwnerName = 'Biggyan Das';
+  static const String _defaultPhone = '+91 9932134803';
+
+  JsonMap _appSettings = {};
+  List<JsonMap> _currentOrders = [];
   final GlobalKey _printKey = GlobalKey();
 
   late stt.SpeechToText _speech;
-  bool _isListening = false;
 
   final List<String> _itemsList = [
     "10 এর বার", "12 এর বার", "16 এর বার", "25 এর বার", "40 এর বার",
@@ -52,11 +62,41 @@ class _OrderPageState extends State<OrderPage> {
   void initState() {
     super.initState();
     _speech = stt.SpeechToText();
+    _loadAppSettings();
     _loadData();
+  }
+
+  @override
+  void didUpdateWidget(covariant OrderPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.refreshToken != widget.refreshToken) {
+      _loadAppSettings();
+    }
+  }
+
+  // =======================================================
+  // ⚙️ LOAD APP SETTINGS FROM DATABASE
+  // =======================================================
+  Future<void> _loadAppSettings() async {
+    try {
+      final settings = await DBHelper.getAppSettings();
+      if (!mounted) return;
+      setState(() {
+        _appSettings = settings;
+      });
+    } catch (e) {
+      debugPrint("Error loading app settings on OrderPage: $e");
+    }
+  }
+
+  String _setting(String key, String fallback) {
+    final val = _appSettings[key]?.toString().trim() ?? '';
+    return val.isNotEmpty ? val : fallback;
   }
 
   Future<void> _loadData() async {
     final pending = await DBHelper.getPendingOrders();
+    if (!mounted) return;
     setState(() {
       _currentOrders = pending;
     });
@@ -69,10 +109,16 @@ class _OrderPageState extends State<OrderPage> {
         title: const Text("Remove Item"),
         content: Text("Are you sure you want to remove '$itemName'?"),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text("Cancel")),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text("Cancel"),
+          ),
           TextButton(
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text("Remove", style: TextStyle(color: Colors.red, fontWeight: FontWeight.bold)),
+            child: const Text(
+              "Remove",
+              style: TextStyle(color: Colors.red, fontWeight: FontWeight.bold),
+            ),
           ),
         ],
       ),
@@ -102,7 +148,10 @@ class _OrderPageState extends State<OrderPage> {
                 decoration: InputDecoration(
                   hintText: "Enter unit name...",
                   suffixIcon: IconButton(
-                    icon: Icon(isUnitListening ? Icons.mic : Icons.mic_none, color: isUnitListening ? Colors.red : Colors.deepPurple),
+                    icon: Icon(
+                      isUnitListening ? Icons.mic : Icons.mic_none,
+                      color: isUnitListening ? Colors.red : Colors.deepPurple,
+                    ),
                     onPressed: () async {
                       if (isUnitListening) {
                         _speech.stop();
@@ -172,71 +221,103 @@ class _OrderPageState extends State<OrderPage> {
             return Padding(
               padding: EdgeInsets.only(
                 bottom: MediaQuery.of(context).viewInsets.bottom + 16,
-                left: 16, right: 16, top: 16,
+                left: 16,
+                right: 16,
+                top: 16,
               ),
               child: SizedBox(
                 height: MediaQuery.of(context).size.height * 0.75,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Center(child: Container(width: 40, height: 5, decoration: BoxDecoration(color: Colors.grey.shade300, borderRadius: BorderRadius.circular(10)))),
+                    Center(
+                      child: Container(
+                        width: 40,
+                        height: 5,
+                        decoration: BoxDecoration(
+                          color: Colors.grey.shade300,
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                      ),
+                    ),
                     const SizedBox(height: 16),
 
                     if (!isCustomItemMode) ...[
                       // 1. Search Box with Mic
                       TextField(
                         controller: searchController,
-                        style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
-                        decoration: InputDecoration(
-                          labelText: 'Search predefined list...',
-                          prefixIcon: const Icon(Icons.search, color: Colors.deepPurple),
-                          suffixIcon: IconButton(
-                            icon: Icon(isListeningSearch ? Icons.mic : Icons.mic_none, color: isListeningSearch ? Colors.red : Colors.deepPurple),
-                            onPressed: () async {
-                              if (isListeningSearch) {
-                                _speech.stop();
-                                setModalState(() => isListeningSearch = false);
-                              } else {
-                                bool available = await _speech.initialize();
-                                if (available) {
-                                  setModalState(() => isListeningSearch = true);
-                                  _speech.listen(
-                                    localeId: "bn_IN",
-                                    onResult: (result) {
-                                      setModalState(() {
-                                        searchController.text = result.recognizedWords;
-                                        filteredItems = _itemsList
-                                        .where((item) => item.toLowerCase().contains(result.recognizedWords.toLowerCase()))
-                                        .toList();
-                                        if (result.finalResult) isListeningSearch = false;
-                                      });
-                                    },
-                                  );
+                        style: const TextStyle(
+                          fontSize: 16, fontWeight: FontWeight.w600),
+                          decoration: InputDecoration(
+                            labelText: 'Search predefined list...',
+                            prefixIcon:
+                            const Icon(Icons.search, color: Colors.deepPurple),
+                            suffixIcon: IconButton(
+                              icon: Icon(
+                                isListeningSearch ? Icons.mic : Icons.mic_none,
+                                color: isListeningSearch
+                                ? Colors.red
+                                : Colors.deepPurple,
+                              ),
+                              onPressed: () async {
+                                if (isListeningSearch) {
+                                  _speech.stop();
+                                  setModalState(() => isListeningSearch = false);
+                                } else {
+                                  bool available = await _speech.initialize();
+                                  if (available) {
+                                    setModalState(() => isListeningSearch = true);
+                                    _speech.listen(
+                                      localeId: "bn_IN",
+                                      onResult: (result) {
+                                        setModalState(() {
+                                          searchController.text =
+                                          result.recognizedWords;
+                                          filteredItems = _itemsList
+                                          .where((item) => item
+                                          .toLowerCase()
+                                          .contains(result.recognizedWords
+                                          .toLowerCase()))
+                                          .toList();
+                                          if (result.finalResult) {
+                                            isListeningSearch = false;
+                                          }
+                                        });
+                                      },
+                                    );
+                                  }
                                 }
-                              }
-                            },
+                              },
+                            ),
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(12)),
+                              filled: true,
+                              fillColor: Colors.grey.shade50,
                           ),
-                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-                          filled: true,
-                          fillColor: Colors.grey.shade50,
-                        ),
-                        onChanged: (val) {
-                          setModalState(() {
-                            filteredItems = _itemsList
-                            .where((item) => item.toLowerCase().contains(val.toLowerCase()))
-                            .toList();
-                          });
-                        },
+                          onChanged: (val) {
+                            setModalState(() {
+                              filteredItems = _itemsList
+                              .where((item) => item
+                              .toLowerCase()
+                              .contains(val.toLowerCase()))
+                              .toList();
+                            });
+                          },
                       ),
                       const SizedBox(height: 8),
 
                       if (selectedItemName != null)
                         Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 4),
-                          child: Text(
-                            "Selected: $selectedItemName",
-                            style: const TextStyle(color: Colors.green, fontWeight: FontWeight.bold, fontSize: 15),
-                          ),
+                          padding: const EdgeInsets.symmetric(
+                            vertical: 4, horizontal: 4),
+                            child: Text(
+                              "Selected: $selectedItemName",
+                              style: const TextStyle(
+                                color: Colors.green,
+                                fontWeight: FontWeight.bold,
+                                fontSize: 15,
+                              ),
+                            ),
                         ),
 
                         // 2. Scrollable Predefined List View
@@ -245,29 +326,37 @@ class _OrderPageState extends State<OrderPage> {
                             margin: const EdgeInsets.symmetric(vertical: 8),
                             decoration: BoxDecoration(
                               border: Border.all(color: Colors.grey.shade300),
-                              borderRadius: BorderRadius.circular(12)
+                              borderRadius: BorderRadius.circular(12),
                             ),
                             child: ListView.separated(
                               itemCount: filteredItems.length + 1,
-                              separatorBuilder: (ctx, idx) => const Divider(height: 1),
+                              separatorBuilder: (ctx, idx) =>
+                              const Divider(height: 1),
                               itemBuilder: (context, index) {
-                                // Custom "Others" option embedded directly inside the list view
                                 if (index == filteredItems.length) {
                                   return ListTile(
                                     tileColor: Colors.deepPurple.shade50,
-                                    leading: const Icon(Icons.add_circle, color: Colors.deepPurple),
-                                    title: const Text("Others (Custom Item Name)", style: TextStyle(fontWeight: FontWeight.bold, color: Colors.deepPurple)),
-                                    onTap: () {
-                                      setModalState(() {
-                                        isCustomItemMode = true;
-                                        selectedItemName = null;
-                                      });
-                                    },
+                                    leading: const Icon(Icons.add_circle,
+                                                        color: Colors.deepPurple),
+                                                  title: const Text(
+                                                    "Others (Custom Item Name)",
+                                                    style: TextStyle(
+                                                      fontWeight: FontWeight.bold,
+                                                      color: Colors.deepPurple,
+                                                    ),
+                                                  ),
+                                                  onTap: () {
+                                                    setModalState(() {
+                                                      isCustomItemMode = true;
+                                                      selectedItemName = null;
+                                                    });
+                                                  },
                                   );
                                 }
 
                                 final currentListItem = filteredItems[index];
-                                final isCurrentSelected = selectedItemName == currentListItem;
+                                final isCurrentSelected =
+                                selectedItemName == currentListItem;
 
                                 return ListTile(
                                   dense: true,
@@ -277,11 +366,18 @@ class _OrderPageState extends State<OrderPage> {
                                     currentListItem,
                                     style: TextStyle(
                                       fontSize: 16,
-                                      fontWeight: isCurrentSelected ? FontWeight.bold : FontWeight.normal,
-                                      color: isCurrentSelected ? Colors.deepPurple : Colors.black87
-                                    )
+                                      fontWeight: isCurrentSelected
+                                      ? FontWeight.bold
+                                      : FontWeight.normal,
+                                      color: isCurrentSelected
+                                      ? Colors.deepPurple
+                                      : Colors.black87,
+                                    ),
                                   ),
-                                  trailing: isCurrentSelected ? const Icon(Icons.check_circle, color: Colors.deepPurple) : null,
+                                  trailing: isCurrentSelected
+                                  ? const Icon(Icons.check_circle,
+                                               color: Colors.deepPurple)
+                                  : null,
                                   onTap: () {
                                     setModalState(() {
                                       selectedItemName = currentListItem;
@@ -299,7 +395,10 @@ class _OrderPageState extends State<OrderPage> {
                           Expanded(
                             child: Text(
                               "Adding Custom Item Mode",
-                              style: TextStyle(color: Colors.grey.shade700, fontWeight: FontWeight.bold)
+                              style: TextStyle(
+                                color: Colors.grey.shade700,
+                                fontWeight: FontWeight.bold,
+                              ),
                             ),
                           ),
                           TextButton.icon(
@@ -310,51 +409,66 @@ class _OrderPageState extends State<OrderPage> {
                               });
                             },
                             icon: const Icon(Icons.list, size: 18),
-                            label: const Text("Predefined List")
+                            label: const Text("Predefined List"),
                           )
                         ],
                       ),
                       const SizedBox(height: 4),
                       TextField(
                         controller: customItemController,
-                        style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
-                        decoration: InputDecoration(
-                          labelText: 'Enter Custom Item Name...',
-                          prefixIcon: const Icon(Icons.edit, color: Colors.deepPurple),
-                          suffixIcon: IconButton(
-                            icon: Icon(isListeningCustomItem ? Icons.mic : Icons.mic_none, color: isListeningCustomItem ? Colors.red : Colors.deepPurple),
-                            onPressed: () async {
-                              if (isListeningCustomItem) {
-                                _speech.stop();
-                                setModalState(() => isListeningCustomItem = false);
-                              } else {
-                                bool available = await _speech.initialize();
-                                if (available) {
-                                  setModalState(() => isListeningCustomItem = true);
-                                  _speech.listen(
-                                    localeId: "bn_IN",
-                                    onResult: (result) {
-                                      setModalState(() {
-                                        customItemController.text = result.recognizedWords;
-                                        if (result.finalResult) isListeningCustomItem = false;
-                                      });
-                                    },
-                                  );
+                        style: const TextStyle(
+                          fontSize: 16, fontWeight: FontWeight.w600),
+                          decoration: InputDecoration(
+                            labelText: 'Enter Custom Item Name...',
+                            prefixIcon:
+                            const Icon(Icons.edit, color: Colors.deepPurple),
+                            suffixIcon: IconButton(
+                              icon: Icon(
+                                isListeningCustomItem
+                                ? Icons.mic
+                                : Icons.mic_none,
+                                color: isListeningCustomItem
+                                ? Colors.red
+                                : Colors.deepPurple,
+                              ),
+                              onPressed: () async {
+                                if (isListeningCustomItem) {
+                                  _speech.stop();
+                                  setModalState(
+                                    () => isListeningCustomItem = false);
+                                } else {
+                                  bool available = await _speech.initialize();
+                                  if (available) {
+                                    setModalState(
+                                      () => isListeningCustomItem = true);
+                                    _speech.listen(
+                                      localeId: "bn_IN",
+                                      onResult: (result) {
+                                        setModalState(() {
+                                          customItemController.text =
+                                          result.recognizedWords;
+                                          if (result.finalResult) {
+                                            isListeningCustomItem = false;
+                                          }
+                                        });
+                                      },
+                                    );
+                                  }
                                 }
-                              }
-                            },
+                              },
+                            ),
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(12)),
+                              filled: true,
+                              fillColor: Colors.grey.shade50,
                           ),
-                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-                          filled: true,
-                          fillColor: Colors.grey.shade50,
-                        ),
                       ),
                       const Spacer(),
                     ],
 
                     const SizedBox(height: 12),
 
-                    // 4. Quantity Field (Clears default 0 on tap) & Unit Select Options
+                    // 4. Quantity Field & Unit Select Options
                     Row(
                       children: [
                         Expanded(
@@ -362,34 +476,42 @@ class _OrderPageState extends State<OrderPage> {
                           child: TextField(
                             controller: qtyController,
                             keyboardType: TextInputType.number,
-                            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-                            textAlign: TextAlign.center,
-                            onTap: () {
-                              if (qtyController.text == "0") {
-                                qtyController.clear();
-                              }
-                            },
-                            decoration: InputDecoration(
-                              labelText: 'Qty',
-                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-                              filled: true,
-                              fillColor: Colors.grey.shade50,
-                            ),
+                            style: const TextStyle(
+                              fontSize: 18, fontWeight: FontWeight.bold),
+                              textAlign: TextAlign.center,
+                              onTap: () {
+                                if (qtyController.text == "0") {
+                                  qtyController.clear();
+                                }
+                              },
+                              decoration: InputDecoration(
+                                labelText: 'Qty',
+                                border: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(12)),
+                                  filled: true,
+                                  fillColor: Colors.grey.shade50,
+                              ),
                           ),
                         ),
                         const SizedBox(width: 12),
-
                         Expanded(
                           flex: 5,
                           child: DropdownButtonFormField<String>(
                             decoration: InputDecoration(
                               labelText: 'Unit',
-                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-                              filled: true,
-                              fillColor: Colors.grey.shade50,
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(12)),
+                                filled: true,
+                                fillColor: Colors.grey.shade50,
                             ),
-                            value: _unitsList.contains(selectedUnit) ? selectedUnit : _unitsList.first,
-                            style: const TextStyle(fontSize: 16, color: Colors.black, fontWeight: FontWeight.bold),
+                            value: _unitsList.contains(selectedUnit)
+                            ? selectedUnit
+                            : _unitsList.first,
+                            style: const TextStyle(
+                              fontSize: 16,
+                              color: Colors.black,
+                              fontWeight: FontWeight.bold,
+                            ),
                             items: [
                               ..._unitsList.map((String val) {
                                 return DropdownMenuItem(
@@ -399,22 +521,30 @@ class _OrderPageState extends State<OrderPage> {
                               }),
                               const DropdownMenuItem(
                                 value: "ADD_NEW_UNIT_OPTION",
-                                child: Text("➕ Others (Add Unit)", style: TextStyle(color: Colors.deepPurple, fontWeight: FontWeight.bold)),
+                                child: Text(
+                                  "➕ Others (Add Unit)",
+                                  style: TextStyle(
+                                    color: Colors.deepPurple,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
                               )
                             ],
                             onChanged: (val) async {
                               if (val == "ADD_NEW_UNIT_OPTION") {
-                                String? dynamicUnit = await _showAddUnitDialog();
-                                if (dynamicUnit != null && dynamicUnit.isNotEmpty) {
+                                String? dynamicUnit =
+                                await _showAddUnitDialog();
+                                if (dynamicUnit != null &&
+                                  dynamicUnit.isNotEmpty) {
                                   setState(() {
                                     if (!_unitsList.contains(dynamicUnit)) {
                                       _unitsList.add(dynamicUnit);
                                     }
                                   });
-                                  setModalState(() {
-                                    selectedUnit = dynamicUnit;
-                                  });
-                                }
+                                setModalState(() {
+                                  selectedUnit = dynamicUnit;
+                                });
+                                  }
                               } else if (val != null) {
                                 setModalState(() => selectedUnit = val);
                               }
@@ -431,7 +561,8 @@ class _OrderPageState extends State<OrderPage> {
                         padding: const EdgeInsets.symmetric(vertical: 16),
                         backgroundColor: Colors.green.shade600,
                         foregroundColor: Colors.white,
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12)),
                       ),
                       onPressed: () async {
                         String finalItemName = "";
@@ -439,10 +570,12 @@ class _OrderPageState extends State<OrderPage> {
                         if (isCustomItemMode) {
                           finalItemName = customItemController.text.trim();
                         } else {
-                          // Strict list requirement rule
                           if (selectedItemName == null) {
                             ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(content: Text('Please select an item from the list or tap Others.'))
+                              const SnackBar(
+                                content: Text(
+                                  'Please select an item from the list or tap Others.'),
+                              ),
                             );
                             return;
                           }
@@ -455,7 +588,8 @@ class _OrderPageState extends State<OrderPage> {
                         if (finalQty.isEmpty || finalQty == "0") finalQty = "0";
 
                         DateTime now = DateTime.now();
-                        String timeString = "${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')} ${now.hour}:${now.minute}";
+                        String timeString =
+                        "${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')} ${now.hour}:${now.minute}";
 
                         await DBHelper.insertOrder({
                           "item": finalItemName,
@@ -468,7 +602,11 @@ class _OrderPageState extends State<OrderPage> {
                         _loadData();
                         if (mounted) Navigator.pop(context);
                       },
-                      child: const Text("Add to Notepad", style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                      child: const Text(
+                        "Add to Notepad",
+                        style: TextStyle(
+                          fontSize: 18, fontWeight: FontWeight.bold),
+                      ),
                     ),
                     const SizedBox(height: 12),
                   ],
@@ -483,16 +621,29 @@ class _OrderPageState extends State<OrderPage> {
 
   Future<void> _sendTextToWhatsApp() async {
     Navigator.pop(context);
-    String message = "Asha Grill House\n~Biggyan Das|9932134803\n--------------------------\n";
-    message += _currentOrders.map((o) => "▪ ${o['item']} - ${o['qty']} ${o['unit']}").join("\n");
 
-    await DBHelper.sendOrders();
-    _loadData();
+    final String shopName = _setting('shopName', _defaultShopName);
+    final String ownerName = _setting('ownerName', _defaultOwnerName);
+    final String shopPhone = _setting('shopPhone', _defaultPhone);
 
-    final Uri url = Uri.parse("https://wa.me/?text=${Uri.encodeComponent(message)}");
-    if (!await launchUrl(url, mode: LaunchMode.externalApplication)) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Could not open messaging app')));
-    }
+    String message =
+    "$shopName\n~$ownerName | $shopPhone\n--------------------------\n";
+                        message += _currentOrders
+                        .map((o) => "▪ ${o['item']} - ${o['qty']} ${o['unit']}")
+                        .join("\n");
+
+                        await DBHelper.sendOrders();
+                        _loadData();
+
+                        final Uri url =
+                        Uri.parse("https://wa.me/?text=${Uri.encodeComponent(message)}");
+                        if (!await launchUrl(url, mode: LaunchMode.externalApplication)) {
+                          if (mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(content: Text('Could not open messaging app')),
+                            );
+                          }
+                        }
   }
 
   Future<void> _shareScreenshot() async {
@@ -500,79 +651,133 @@ class _OrderPageState extends State<OrderPage> {
     try {
       await Future.delayed(const Duration(milliseconds: 200));
 
-      RenderRepaintBoundary boundary = _printKey.currentContext!.findRenderObject() as RenderRepaintBoundary;
-      ui.Image image = await boundary.toImage(pixelRatio: 3.0);
-      ByteData? byteData = await image.toByteData(format: ui.ImageByteFormat.png);
-      Uint8List pngBytes = byteData!.buffer.asUint8List();
+      final BuildContext? printContext = _printKey.currentContext;
+      if (printContext == null) return;
+
+      final RenderObject? renderObject = printContext.findRenderObject();
+      if (renderObject is! RenderRepaintBoundary) return;
+
+      if (renderObject.debugNeedsPaint) {
+        await Future.delayed(const Duration(milliseconds: 50));
+      }
+
+      final ui.Image image = await renderObject.toImage(pixelRatio: 3.0);
+      final ByteData? byteData =
+      await image.toByteData(format: ui.ImageByteFormat.png);
+      if (byteData == null) return;
+
+      final Uint8List pngBytes = byteData.buffer.asUint8List();
 
       final directory = await getTemporaryDirectory();
-      File imgFile = File('${directory.path}/order_list.png');
-      await imgFile.writeAsBytes(pngBytes);
+      final File imgFile = File('${directory.path}/order_list.png');
+      await imgFile.writeAsBytes(pngBytes, flush: true);
+
+      final String shopName = _setting('shopName', _defaultShopName);
 
       await DBHelper.sendOrders();
       _loadData();
 
-      await Share.shareXFiles([XFile(imgFile.path)], text: 'Order from Asha Grill House');
+      await Share.shareXFiles(
+        [XFile(imgFile.path)],
+        text: 'Order from $shopName',
+      );
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Error taking screenshot: $e')));
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Error taking screenshot: $e')),
+        );
+      }
     }
   }
 
   void _showSendOptions() {
     if (_currentOrders.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('No items to send!')));
+      ScaffoldMessenger.of(context)
+      .showSnackBar(const SnackBar(content: Text('No items to send!')));
       return;
     }
     showModalBottomSheet(
       context: context,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
       builder: (context) {
         return Padding(
           padding: const EdgeInsets.all(20.0),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Center(child: Container(width: 40, height: 5, decoration: BoxDecoration(color: Colors.grey.shade300, borderRadius: BorderRadius.circular(10)))),
+              Center(
+                child: Container(
+                  width: 40,
+                  height: 5,
+                  decoration: BoxDecoration(
+                    color: Colors.grey.shade300,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
+              ),
               const SizedBox(height: 20),
-              const Text("Send Order", style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+              const Text(
+                "Send Order",
+                style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+              ),
               const SizedBox(height: 16),
               ListTile(
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                tileColor: Colors.green.shade50,
-                leading: const Icon(Icons.chat, color: Colors.green),
-                title: const Text("WhatsApp Text", style: TextStyle(fontWeight: FontWeight.bold, color: Colors.green)),
-                onTap: _sendTextToWhatsApp,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12)),
+                  tileColor: Colors.green.shade50,
+                  leading: const Icon(Icons.chat, color: Colors.green),
+                  title: const Text(
+                    "WhatsApp Text",
+                    style: TextStyle(
+                      fontWeight: FontWeight.bold, color: Colors.green),
+                  ),
+                  onTap: _sendTextToWhatsApp,
               ),
               const SizedBox(height: 12),
               ListTile(
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                tileColor: Colors.blue.shade50,
-                leading: const Icon(Icons.image, color: Colors.blue),
-                title: const Text("Share Image", style: TextStyle(fontWeight: FontWeight.bold, color: Colors.blue)),
-                onTap: _shareScreenshot,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12)),
+                  tileColor: Colors.blue.shade50,
+                  leading: const Icon(Icons.image, color: Colors.blue),
+                  title: const Text(
+                    "Share Image",
+                    style: TextStyle(
+                      fontWeight: FontWeight.bold, color: Colors.blue),
+                  ),
+                  onTap: _shareScreenshot,
               ),
             ],
           ),
         );
-      }
+      },
     );
   }
 
   @override
   Widget build(BuildContext context) {
+    final String shopName = _setting('shopName', _defaultShopName);
+    final String ownerName = _setting('ownerName', _defaultOwnerName);
+    final String shopPhone = _setting('shopPhone', _defaultPhone);
+
     return Scaffold(
       backgroundColor: Colors.grey.shade200,
       appBar: AppBar(
-        title: const Text('New Order', style: TextStyle(fontWeight: FontWeight.bold)),
-        backgroundColor: Colors.deepPurple,
-        foregroundColor: Colors.white,
-          elevation: 0,
-          actions: [
-            IconButton(
-              icon: const Icon(Icons.history),
-              onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (context) => const OrderHistoryPage())),
-            ),
-          ],
+        title: const Text('New Order',
+                          style: TextStyle(fontWeight: FontWeight.bold)),
+                          backgroundColor: Colors.deepPurple,
+                     foregroundColor: Colors.white,
+                       elevation: 0,
+                     actions: [
+                       IconButton(
+                         icon: const Icon(Icons.history),
+                         onPressed: () => Navigator.push(
+                           context,
+                           MaterialPageRoute(builder: (context) => const OrderHistoryPage()),
+                         ),
+                       ),
+                     ],
       ),
       body: Column(
         children: [
@@ -582,9 +787,14 @@ class _OrderPageState extends State<OrderPage> {
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Icon(Icons.edit_note, size: 80, color: Colors.grey.shade400),
-                  const SizedBox(height: 12),
-                  Text("Notepad is empty", style: TextStyle(fontSize: 18, color: Colors.grey.shade600)),
+                  Icon(Icons.edit_note,
+                       size: 80, color: Colors.grey.shade400),
+                       const SizedBox(height: 12),
+                       Text(
+                         "Notepad is empty",
+                         style: TextStyle(
+                           fontSize: 18, color: Colors.grey.shade600),
+                       ),
                 ],
               ),
             )
@@ -595,56 +805,96 @@ class _OrderPageState extends State<OrderPage> {
                 child: Container(
                   decoration: BoxDecoration(
                     color: Colors.white,
-                    border: Border.all(color: Colors.grey.shade400, width: 1),
-                    boxShadow: const [BoxShadow(color: Colors.black12, blurRadius: 4, offset: Offset(2, 2))]
+                    border:
+                    Border.all(color: Colors.grey.shade400, width: 1),
+                    boxShadow: const [
+                      BoxShadow(
+                        color: Colors.black12,
+                        blurRadius: 4,
+                        offset: Offset(2, 2),
+                      )
+                    ],
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       Container(
-                        padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 12),
-                        decoration: BoxDecoration(
-                          color: Colors.grey.shade100,
-                          border: Border(bottom: BorderSide(color: Colors.grey.shade400, width: 2))
-                        ),
-                        child: const Column(
-                          crossAxisAlignment: CrossAxisAlignment.center,
-                          children: [
-                            Text("Asha Grill House", style: TextStyle(fontSize: 20, fontWeight: FontWeight.w900, color: Colors.black)),
-                            Text("~Biggyan Das | 9932134803", style: TextStyle(fontSize: 14, color: Colors.black87, fontWeight: FontWeight.w600)),
-                          ],
-                        ),
+                        padding: const EdgeInsets.symmetric(
+                          vertical: 12, horizontal: 12),
+                          decoration: BoxDecoration(
+                            color: Colors.grey.shade100,
+                            border: Border(
+                              bottom: BorderSide(
+                                color: Colors.grey.shade400, width: 2),
+                            ),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.center,
+                            children: [
+                              Text(
+                                shopName,
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(
+                                  fontSize: 20,
+                                  fontWeight: FontWeight.w900,
+                                  color: Colors.black,
+                                ),
+                              ),
+                              Text(
+                                "~$ownerName | $shopPhone",
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(
+                                  fontSize: 14,
+                                  color: Colors.black87,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ],
+                          ),
                       ),
                       ListView.separated(
                         shrinkWrap: true,
                         physics: const NeverScrollableScrollPhysics(),
                         itemCount: _currentOrders.length,
-                        separatorBuilder: (context, index) => const Divider(height: 1, color: Colors.black12),
-                        itemBuilder: (context, index) {
-                          var order = _currentOrders[index];
-                          return Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                            child: Row(
-                              children: [
-                                Expanded(
-                                  child: Text(
-                                    order['item'],
-                                    style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 16, color: Colors.black87)
-                                  ),
+                        separatorBuilder: (context, index) =>
+                        const Divider(
+                          height: 1, color: Colors.black12),
+                          itemBuilder: (context, index) {
+                            var order = _currentOrders[index];
+                            return Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12, vertical: 8),
+                                child: Row(
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        order['item'],
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w600,
+                                          fontSize: 16,
+                                          color: Colors.black87,
+                                        ),
+                                      ),
+                                    ),
+                                    Text(
+                                      "${order['qty']} ${order['unit']}",
+                                      style: const TextStyle(
+                                        fontSize: 16,
+                                        fontWeight: FontWeight.bold,
+                                        color: Colors.deepPurple,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 12),
+                                    GestureDetector(
+                                      onTap: () => _confirmDelete(
+                                        order['id'], order['item']),
+                                        child: const Icon(Icons.close,
+                                                          color: Colors.red, size: 22),
+                                    )
+                                  ],
                                 ),
-                                Text(
-                                  "${order['qty']} ${order['unit']}",
-                                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.deepPurple)
-                                ),
-                                const SizedBox(width: 12),
-                                GestureDetector(
-                                  onTap: () => _confirmDelete(order['id'], order['item']),
-                                  child: const Icon(Icons.close, color: Colors.red, size: 22),
-                                )
-                              ],
-                            ),
-                          );
-                        },
+                            );
+                          },
                       ),
                     ],
                   ),
@@ -656,7 +906,7 @@ class _OrderPageState extends State<OrderPage> {
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 30),
             decoration: const BoxDecoration(
               color: Colors.white,
-              border: Border(top: BorderSide(color: Colors.black12))
+              border: Border(top: BorderSide(color: Colors.black12)),
             ),
             child: Row(
               children: [
@@ -664,11 +914,19 @@ class _OrderPageState extends State<OrderPage> {
                   child: OutlinedButton.icon(
                     style: OutlinedButton.styleFrom(
                       padding: const EdgeInsets.symmetric(vertical: 14),
-                      side: const BorderSide(color: Colors.deepPurple, width: 1.5),
+                      side: const BorderSide(
+                        color: Colors.deepPurple, width: 1.5),
                     ),
                     onPressed: _showAddItemModal,
                     icon: const Icon(Icons.add, color: Colors.deepPurple),
-                    label: const Text("Add Item", style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.deepPurple)),
+                    label: const Text(
+                      "Add Item",
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.deepPurple,
+                      ),
+                    ),
                   ),
                 ),
                 const SizedBox(width: 12),
@@ -681,133 +939,17 @@ class _OrderPageState extends State<OrderPage> {
                     ),
                     onPressed: _showSendOptions,
                     icon: const Icon(Icons.send),
-                    label: const Text("Send", style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                    label: const Text(
+                      "Send",
+                      style:
+                      TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                    ),
                   ),
                 ),
               ],
             ),
           )
         ],
-      ),
-    );
-  }
-}
-
-// =====================================================================
-// ORDER HISTORY PAGE
-// =====================================================================
-class OrderHistoryPage extends StatefulWidget {
-  const OrderHistoryPage({Key? key}) : super(key: key);
-
-  @override
-  State<OrderHistoryPage> createState() => _OrderHistoryPageState();
-}
-
-class _OrderHistoryPageState extends State<OrderHistoryPage> {
-  Map<String, List<Map<String, dynamic>>> _historyOrders = {};
-
-  @override
-  void initState() {
-    super.initState();
-    _loadHistory();
-  }
-
-  Future<void> _loadHistory() async {
-    final history = await DBHelper.getHistoryOrders();
-    Map<String, List<Map<String, dynamic>>> groupedHistory = {};
-    for (var item in history) {
-      String date = item['date'] ?? 'Unknown Date';
-      if (!groupedHistory.containsKey(date)) {
-        groupedHistory[date] = [];
-      }
-      groupedHistory[date]!.add(item);
-    }
-    setState(() {
-      _historyOrders = groupedHistory;
-    });
-  }
-
-  Future<void> _deleteGroup(String date, List<Map<String, dynamic>> items) async {
-    bool confirm = await showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text("Delete History"),
-        content: Text("Delete all ${items.length} orders from $date?"),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text("Cancel")),
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text("Delete", style: TextStyle(color: Colors.red)),
-          ),
-        ],
-      ),
-    ) ?? false;
-
-    if (confirm) {
-      for (var order in items) {
-        await DBHelper.deleteOrder(order['id']);
-      }
-      _loadHistory();
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.grey.shade100,
-      appBar: AppBar(
-        title: const Text("History", style: TextStyle(fontWeight: FontWeight.bold)),
-        backgroundColor: Colors.deepPurple,
-        foregroundColor: Colors.white,
-          elevation: 0,
-      ),
-      body: _historyOrders.isEmpty
-      ? const Center(child: Text("No previous orders found", style: TextStyle(color: Colors.grey)))
-      : ListView.builder(
-        padding: const EdgeInsets.all(12),
-        itemCount: _historyOrders.keys.length,
-        itemBuilder: (context, index) {
-          String date = _historyOrders.keys.elementAt(index);
-          List<Map<String, dynamic>> items = _historyOrders[date]!;
-
-          return Container(
-            margin: const EdgeInsets.only(bottom: 16),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              border: Border.all(color: Colors.grey.shade300),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                  color: Colors.grey.shade200,
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text(date, style: const TextStyle(fontWeight: FontWeight.bold)),
-                      GestureDetector(
-                        onTap: () => _deleteGroup(date, items),
-                        child: const Icon(Icons.delete, color: Colors.red, size: 20),
-                      ),
-                    ],
-                  ),
-                ),
-                ...items.map((order) {
-                  return Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                    child: Row(
-                      children: [
-                        Expanded(child: Text(order['item'], style: const TextStyle(fontSize: 15))),
-                        Text("${order['qty']} ${order['unit']}", style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
-                      ],
-                    ),
-                  );
-                }).toList(),
-              ],
-            ),
-          );
-        },
       ),
     );
   }

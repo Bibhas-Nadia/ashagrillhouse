@@ -252,7 +252,7 @@ class _TransactionPageState extends State<TransactionPage> {
     await DBHelper.insertTransaction(widget.customer.id, amount.text, dateTime, note.text);
     await DBHelper.updateCustomerDue(widget.customer.id, newDue);
 
-    if (sendSMS) {
+    /*if (sendSMS) {
       String phone = widget.customer.phone.toString();
       if (phone.isNotEmpty && phone.length >= 10) {
 
@@ -294,7 +294,61 @@ class _TransactionPageState extends State<TransactionPage> {
     } else {
       // ✅ Trigger Backup even if the user chose NOT to send an SMS
       BackupService.autoBackupOnAppOpen();
+    }*/
+
+
+
+    if (sendSMS) {
+      String phone = widget.customer.phone.toString();
+      final String digits = phone.replaceAll(RegExp(r'\D'), '');
+
+      if (digits.length >= 10) {
+        final settings = await DBHelper.getAppSettings();
+        final String savedShopName = settings['shopName']?.toString().trim() ?? '';
+        final String shopName =
+        savedShopName.isNotEmpty ? savedShopName : 'Asha Grill House';
+
+        String? status = await DBHelper.getStatus();
+        String msg;
+
+        String cleanEntered = enteredAmount.toStringAsFixed(2);
+        String cleanDue = newDue.toStringAsFixed(2);
+        String cleanAdvance = newDue.abs().toStringAsFixed(2);
+        final String last10 = digits.substring(digits.length - 10);
+
+        if (status == "active") {
+          msg = "Dear ${widget.customer.name}\n"
+          "Payment Rs. $cleanEntered has received.\n"
+          "Your ${newDue < 0 ? 'Advance Balance is Rs. $cleanAdvance' : 'Remaining Due is Rs. $cleanDue'}\n\n"
+          "- $shopName\n"
+          "View details: https://ashagrillhouse.github.io/site/bill.html?q=$last10";
+        } else {
+          msg = "Dear ${widget.customer.name}\n"
+          "Payment Rs. $cleanEntered has received.\n"
+          "Your ${newDue < 0 ? 'Advance Balance is Rs. $cleanAdvance' : 'Remaining Due is Rs. $cleanDue'}\n\n"
+          "- $shopName";
+        }
+
+        String nowStr =
+        "${DateTime.now().day}-${DateTime.now().month}-${DateTime.now().year} "
+        "${DateTime.now().hour}:${DateTime.now().minute}";
+
+          // 1. Save message to Local DB FIRST
+          await DBHelper.insertMessage(widget.customer.id, msg, nowStr);
+
+          // 2. Trigger Cloud Backup in the background
+          BackupService.autoBackupOnAppOpen();
+
+          // 3. Open SMS App LAST
+          await SmsHelper.sendSMS(phone: phone, message: msg);
+      } else {
+        BackupService.autoBackupOnAppOpen();
+      }
+    } else {
+      BackupService.autoBackupOnAppOpen();
     }
+
+
 
     amount.clear();
 

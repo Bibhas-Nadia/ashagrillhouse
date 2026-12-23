@@ -681,23 +681,43 @@ class _CustomerDetailPageState extends State<CustomerDetailPage> {
   // Add this controller at the top of your state class variables
   final ScreenshotController _screenshotController = ScreenshotController();
 
-  // Logo is loaded and decoded ONCE before any receipt capture
   MemoryImage? _logoProvider;
+  String? _loadedLogoPath;
 
-  Future<void> _ensureLogoLoaded() async {
+  Future<void> _ensureLogoLoaded({String? customLogoPath}) async {
+    final String path = (customLogoPath ?? '').trim();
+
     try {
-      if (_logoProvider == null) {
-        final ByteData data = await rootBundle.load('assets/images/app_icon.png');
-        _logoProvider = MemoryImage(data.buffer.asUint8List());
+      if (_logoProvider == null || _loadedLogoPath != path) {
+        Uint8List? bytes;
+
+        if (path.isNotEmpty) {
+          final file = File(path);
+          if (await file.exists()) {
+            bytes = await file.readAsBytes();
+          }
+        }
+
+        if (bytes == null || bytes.isEmpty) {
+          final ByteData data =
+          await rootBundle.load('assets/images/app_icon.png');
+          bytes = data.buffer.asUint8List();
+        }
+
+        _logoProvider = MemoryImage(bytes);
+        _loadedLogoPath = path;
       }
-      // Decode into Flutter's image cache so it renders instantly
-      if (mounted) {
+
+      if (mounted && _logoProvider != null) {
         await precacheImage(_logoProvider!, context);
       }
     } catch (e) {
       debugPrint("Logo preload failed: $e");
     }
   }
+
+
+
 
   // ==========================================================
   // 📤 SHARE CUSTOMER PROFILE DETAILS & TRANSACTIONS WITH IMAGES
@@ -812,6 +832,23 @@ class _CustomerDetailPageState extends State<CustomerDetailPage> {
 
       loadingDialogShown = true;
 
+      // Load dynamic shop settings
+      final settings = await DBHelper.getAppSettings();
+      final String savedShopName =
+      settings['shopName']?.toString().trim() ?? '';
+      final String shopName =
+      savedShopName.isNotEmpty ? savedShopName : 'Asha Grill House';
+
+      final String savedUpi = settings['upiId']?.toString().trim() ?? '';
+      final String upiId =
+      savedUpi.isNotEmpty ? savedUpi : 'ashagrillhouse@upi';
+
+      // Prefer short square appIcon for the small receipt icon; fallback to appLogo
+      final String savedAppIcon = settings['appIcon']?.toString().trim() ?? '';
+      final String savedAppLogo = settings['appLogo']?.toString().trim() ?? '';
+      final String iconPath =
+      savedAppIcon.isNotEmpty ? savedAppIcon : savedAppLogo;
+
       // Get payment history
       final transactions = await DBHelper.getTransactions(widget.c.id!);
 
@@ -858,7 +895,7 @@ class _CustomerDetailPageState extends State<CustomerDetailPage> {
         sb.writeln();
       }
 
-      sb.writeln("💳 *Pay your due via UPI*: ashagrillhouse@upi");
+      sb.writeln("💳 *Pay your due via UPI*: $upiId");
       sb.writeln();
       sb.writeln("🔗 *View detailed bill here:* 👇");
 
@@ -878,7 +915,7 @@ class _CustomerDetailPageState extends State<CustomerDetailPage> {
       sb.writeln();
       sb.writeln("Thank you. Contact us for any queries");
       sb.writeln();
-      sb.writeln("Asha Grill House");
+      sb.writeln(shopName);
 
       shareMessageText = sb.toString();
 
@@ -889,8 +926,12 @@ class _CustomerDetailPageState extends State<CustomerDetailPage> {
         if (path.isEmpty) continue;
 
         if (_isReceipt(path)) {
-          // Generate temporary receipt image
-          final XFile? receiptImg = await _generateReceiptImage(path);
+          // Generate temporary receipt image with dynamic shop name & icon
+          final XFile? receiptImg = await _generateReceiptImage(
+            path,
+            shopName: shopName,
+            customLogoPath: iconPath,
+          );
 
           if (receiptImg != null) {
             xFilesToShare.add(receiptImg);
@@ -954,83 +995,111 @@ class _CustomerDetailPageState extends State<CustomerDetailPage> {
 
 
   // --- CONVERT RECEIPT DATA TO COMPACT IMAGE ---
-  Future<XFile?> _generateReceiptImage(String receiptItem) async {
-    final basicData = _parseReceiptData(receiptItem);
-    String billId = basicData['billId'] ?? '';
-    String basicAmountStr = basicData['amount'] ?? '0';
-    String fallbackDate = basicData['date'] ?? '';
+  Future<XFile?> _generateReceiptImage(
+    String receiptItem, {
+      required String shopName,
+      String? customLogoPath,
+    }) async {
+      final basicData = _parseReceiptData(receiptItem);
+      String billId = basicData['billId'] ?? '';
+      String basicAmountStr = basicData['amount'] ?? '0';
+      String fallbackDate = basicData['date'] ?? '';
 
-    final billData = await _fetchFullReceiptDetails(billId);
-    if (billData == null) return null;
+      final billData = await _fetchFullReceiptDetails(billId);
+      if (billData == null) return null;
 
-    await _ensureLogoLoaded();   // 👈 NEW
+      await _ensureLogoLoaded(customLogoPath: customLogoPath);
 
-    List<dynamic> items = billData['items'] ?? [];
-    //String rawDate = billData['date'] ?? fallbackDate;
-    String billDate = fallbackDate; // Formats the actual creation date
+      List<dynamic> items = billData['items'] ?? [];
+      String billDate = fallbackDate;
 
-    // High-density compact receipt widget with proper table & safe logo
-    Widget receiptWidget = Material(
-      color: Colors.white,
-      child: Directionality(
-        textDirection: ui.TextDirection.ltr,
-        child: Container(
-          width: 450,
-          padding: const EdgeInsets.all(16),
-          color: Colors.white,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              // --- HEADER ROW (SAFE LOGO & BILL INFO) ---
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Row(
-                    children: [
-                      // Safe circular local image logo
-                      // Container(
-                      //   width: 32,
-                      //   height: 32,
-                      //   decoration: const BoxDecoration(
-                      //     shape: BoxShape.circle,
-                      //     image: DecorationImage(
-                      //       image: AssetImage('assets/images/app_icon.png'), // Replace with your local image asset path
-                      //       fit: BoxFit.cover,
-                      //     ),
-                      //   ),
-                      // ),
-                      // Logo from preloaded memory image (always ready at capture time)
-                      SizedBox(
-                        width: 32,
-                        height: 32,
-                        child: ClipOval(
-                          child: _logoProvider != null
-                          ? Image(
-                            image: _logoProvider!,
-                            fit: BoxFit.cover,
-                            gaplessPlayback: true,
-                          )
-                          : const Icon(Icons.restaurant, color: Colors.teal, size: 24),
+      // High-density compact receipt widget with proper table & safe logo
+      Widget receiptWidget = Material(
+        color: Colors.white,
+        child: Directionality(
+          textDirection: ui.TextDirection.ltr,
+          child: Container(
+            width: 450,
+            padding: const EdgeInsets.all(16),
+            color: Colors.white,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // --- HEADER ROW (SAFE LOGO & BILL INFO) ---
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Expanded(
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 34,
+                            height: 34,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: Colors.teal.shade200,
+                                width: 1,
+                              ),
+                            ),
+                            child: ClipOval(
+                              child: _logoProvider != null
+                              ? Image(
+                                image: _logoProvider!,
+                                width: 34,
+                                height: 34,
+                                fit: BoxFit.cover,
+                                gaplessPlayback: true,
+                              )
+                              : const Icon(
+                                Icons.store_rounded,
+                                color: Colors.teal,
+                                size: 20,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              shopName,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.bold,
+                                color: Colors.teal,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        Text(
+                          "Bill #$billId",
+                          style: const TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.bold,
+                            color: Colors.black87,
+                          ),
                         ),
-                      ),
-                      const SizedBox(width: 8),
-                      const Text(
-                        "Asha Grill House",
-                        style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.teal),
-                      ),
-                    ],
-                  ),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: [
-                      Text("Bill #$billId", style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Colors.black87)),
-                      Text(billDate, style: const TextStyle(fontSize: 11, color: Colors.grey, fontWeight: FontWeight.w500)),
-                    ],
-                  ),
-                ],
-              ),
-              const SizedBox(height: 10),
+                        Text(
+                          billDate,
+                          style: const TextStyle(
+                            fontSize: 11,
+                            color: Colors.grey,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
 
               // Customer Details
               Text("Name: ${widget.c.name}, Phone: ${widget.c.phone==''?'Not avilable':widget.c.phone}", style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: Colors.black87)),
@@ -1728,34 +1797,53 @@ class _CustomerDetailPageState extends State<CustomerDetailPage> {
 
                             // Send SMS if checked
                             if (sendSMS && widget.c.phone.isNotEmpty) {
+                              final settings = await DBHelper.getAppSettings();
+                              final String savedShopName =
+                              settings['shopName']?.toString().trim() ?? '';
+                              final String shopName = savedShopName.isNotEmpty
+                              ? savedShopName
+                              : 'Asha Grill House';
 
                               String? status = await DBHelper.getStatus();
-
                               String msg;
 
-                              // 2. Check if status is "active"
+                              final String digits = widget.c.phone
+                              .replaceAll(RegExp(r'\D'), '');
+                              final String last10 = digits.length >= 10
+                              ? digits.substring(digits.length - 10)
+                              : digits;
+
                               if (status == "active") {
-                                // Message for Active Status
-                                msg = "Dear ${widget.c.name}\nYour due amount has been updated.\nNew Due Balance is Rs. $newAmount\n\n- Asha Grill House\nView details: https://ashagrillhouse.github.io/site/bill.html?q=${widget.c.phone.replaceAll(RegExp(r'\D'), '').substring(widget.c.phone.replaceAll(RegExp(r'\D'), '').length - 10)}";
+                                msg = "Dear ${widget.c.name}\n"
+                                "Your due amount has been updated.\n"
+                                "New Due Balance is Rs. $newAmount\n\n"
+                                "- $shopName\n"
+                                "View details: https://ashagrillhouse.github.io/site/bill.html?q=$last10";
+                              } else {
+                                msg = "Dear ${widget.c.name}\n"
+                                "Your due amount has been updated.\n"
+                                "New Due Balance is Rs. $newAmount\n\n"
+                                "- $shopName";
                               }
-                              else {
-                                // 3. Message for Inactive or any other status
-                                msg = "Dear ${widget.c.name}\nYour due amount has been updated.\nNew Due Balance is Rs. $newAmount\n\n- Asha Grill House";
-                              }
-
-
-                              await SmsHelper.sendSMS(phone: widget.c.phone, message: msg);
 
                               String now =
                               "${DateTime.now().day}-${DateTime.now().month}-${DateTime.now().year} "
                               "${DateTime.now().hour}:${DateTime.now().minute}";
 
-                              if (widget.c.id != null) {
-                                await DBHelper.insertMessage(widget.c.id!, msg, now);
-                              } else {
-                                print("Error: Customer ID is missing!");
-                              }
+                                if (widget.c.id != null) {
+                                  await DBHelper.insertMessage(
+                                    widget.c.id!,
+                                    msg,
+                                    now,
+                                  );
+                                } else {
+                                  debugPrint("Error: Customer ID is missing!");
+                                }
 
+                                await SmsHelper.sendSMS(
+                                  phone: widget.c.phone,
+                                  message: msg,
+                                );
                             }
 
                             setState(() {

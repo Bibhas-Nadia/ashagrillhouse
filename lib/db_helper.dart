@@ -4,6 +4,9 @@ import 'package:path/path.dart' as p;
 import 'models/customer.dart';
 import 'models/measurement.dart';
 
+typedef JsonMap = Map<String, dynamic>;
+typedef StringMap = Map<String, String>;
+
 class DBHelper {
   static Database? _db;
 
@@ -18,8 +21,7 @@ class DBHelper {
 
     return await openDatabase(
       path,
-      //version: 3,
-      version: 4,   // was 3
+      version: 7, // was 6
       onCreate: (db, version) async {
 
         await db.execute('''
@@ -75,15 +77,6 @@ class DBHelper {
           date TEXT
         )
         ''');
-
-        // await db.execute('''
-        // CREATE TABLE config (
-        //   id INTEGER PRIMARY KEY CHECK (id = 1),
-        //   googleScriptUrl TEXT,
-        //   appPassword TEXT,
-        //   status TEXT
-        // )
-        // ''');
 
         await db.execute('''
         CREATE TABLE config (
@@ -163,6 +156,32 @@ class DBHelper {
           keyword TEXT UNIQUE
         )
         ''');
+
+        await db.execute('''
+        CREATE TABLE IF NOT EXISTS app_settings (
+          id INTEGER PRIMARY KEY CHECK (id = 1),
+          appIcon TEXT DEFAULT '',
+          appLogo TEXT DEFAULT '',
+          appBanner TEXT DEFAULT '',
+          galleryWebLink TEXT DEFAULT '',
+          ownerName TEXT DEFAULT '',
+          ownerPhoto TEXT DEFAULT '',
+          shopName TEXT DEFAULT '',
+          shortDescription TEXT DEFAULT '',
+          shopPhone TEXT DEFAULT '',
+          shopEmail TEXT DEFAULT '',
+          shopAddress TEXT DEFAULT '',
+          shopDescription TEXT DEFAULT '',
+          websiteLink TEXT DEFAULT '',
+          externalQrImage TEXT DEFAULT '',
+          shopStampImage TEXT DEFAULT '',
+          upiId TEXT DEFAULT '',
+          gstNumber TEXT DEFAULT '',
+          socialLink1 TEXT DEFAULT '',
+          socialLink2 TEXT DEFAULT '',
+          updatedAt TEXT DEFAULT ''
+        )
+        ''');
       },
 
       onUpgrade: (db, oldVersion, newVersion) async {
@@ -182,6 +201,54 @@ class DBHelper {
         }
         if (oldVersion < 4) {
           await db.execute("ALTER TABLE config ADD COLUMN secretKey TEXT DEFAULT ''");
+        }
+        if (oldVersion < 5) {
+          await db.execute('''
+          CREATE TABLE IF NOT EXISTS app_settings (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            appIcon TEXT DEFAULT '',
+            appLogo TEXT DEFAULT '',
+            appBanner TEXT DEFAULT '',
+            galleryWebLink TEXT DEFAULT '',
+            ownerName TEXT DEFAULT '',
+            ownerPhoto TEXT DEFAULT '',
+            shopName TEXT DEFAULT '',
+            shortDescription TEXT DEFAULT '',
+            shopPhone TEXT DEFAULT '',
+            shopEmail TEXT DEFAULT '',
+            shopAddress TEXT DEFAULT '',
+            shopDescription TEXT DEFAULT '',
+            websiteLink TEXT DEFAULT '',
+            externalQrImage TEXT DEFAULT '',
+            shopStampImage TEXT DEFAULT '',
+            upiId TEXT DEFAULT '',
+            gstNumber TEXT DEFAULT '',
+            socialLink1 TEXT DEFAULT '',
+            socialLink2 TEXT DEFAULT '',
+            updatedAt TEXT DEFAULT ''
+          )
+          ''');
+        }
+        if (oldVersion < 7) {
+          final cols = await db.rawQuery("PRAGMA table_info(app_settings)");
+          final existingNames = cols.map((c) => c['name'].toString()).toSet();
+
+          Future<void> addColIfMissing(String colName) async {
+            if (!existingNames.contains(colName)) {
+              await db.execute("ALTER TABLE app_settings ADD COLUMN $colName TEXT DEFAULT ''");
+            }
+          }
+
+          await addColIfMissing('appIcon');
+          await addColIfMissing('appBanner');
+          await addColIfMissing('ownerName');
+          await addColIfMissing('shortDescription');
+          await addColIfMissing('shopEmail');
+          await addColIfMissing('shopStampImage');
+          await addColIfMissing('upiId');
+          await addColIfMissing('gstNumber');
+          await addColIfMissing('socialLink1');
+          await addColIfMissing('socialLink2');
         }
       },
     );
@@ -232,7 +299,7 @@ class DBHelper {
   static Future updateCustomerDue(int id, double newDue) async {
     final dbClient = await db;
     final res = await dbClient.query("customers", columns: ["dueHistory"], where: "id=?", whereArgs: [id]);
-    Map<String, dynamic> historyMap = {};
+    JsonMap historyMap = {};
 
     if (res.isNotEmpty && res.first['dueHistory'] != null) {
       try {
@@ -253,7 +320,7 @@ class DBHelper {
     }, where: "id=?", whereArgs: [id]);
   }
 
-  static Future<Map<String, dynamic>> getCustomerDueHistory(int id) async {
+  static Future<JsonMap> getCustomerDueHistory(int id) async {
     final dbClient = await db;
     final res = await dbClient.query("customers", columns: ["dueHistory"], where: "id=?", whereArgs: [id]);
     if (res.isNotEmpty && res.first['dueHistory'] != null) {
@@ -272,7 +339,7 @@ class DBHelper {
 
     if (res.isNotEmpty && res.first['dueHistory'] != null) {
       try {
-        Map<String, dynamic> historyMap = jsonDecode(res.first['dueHistory'].toString());
+        JsonMap historyMap = jsonDecode(res.first['dueHistory'].toString());
         if (historyMap.containsKey(timestampKey)) {
           historyMap.remove(timestampKey);
           await dbClient.update("customers", {
@@ -303,7 +370,7 @@ class DBHelper {
     await dbClient.insert("transactions", {"customerId": customerId, "amount": amount, "date": date, "note": note});
   }
 
-  static Future<List<Map<String, dynamic>>> getTransactions(int customerId) async {
+  static Future<List<JsonMap>> getTransactions(int customerId) async {
     final dbClient = await db;
     return await dbClient.query("transactions", where: "customerId = ?", whereArgs: [customerId], orderBy: "id DESC");
   }
@@ -343,12 +410,12 @@ class DBHelper {
     await dbClient.update("tempcustomer", {"images": newImagesString}, where: "id=?", whereArgs: [id]);
   }
 
-  static Future<int> insertDetailedMeasurement(Map<String, dynamic> data) async {
+  static Future<int> insertDetailedMeasurement(JsonMap data) async {
     final dbClient = await db;
     return await dbClient.insert("measurements", data);
   }
 
-  static Future<List<Map<String, dynamic>>> getDetailedMeasurements(int customerId) async {
+  static Future<List<JsonMap>> getDetailedMeasurements(int customerId) async {
     final dbClient = await db;
     return await dbClient.query("measurements", where: "customerId = ?", whereArgs: [customerId], orderBy: "id DESC");
   }
@@ -361,12 +428,12 @@ class DBHelper {
   // ===============================================
   // EXPENSES
   // ===============================================
-  static Future<int> insertExpense(Map<String, dynamic> data) async {
+  static Future<int> insertExpense(JsonMap data) async {
     final dbClient = await db;
     return await dbClient.insert("expenses", data);
   }
 
-  static Future<List<Map<String, dynamic>>> getExpenses() async {
+  static Future<List<JsonMap>> getExpenses() async {
     final dbClient = await db;
     return await dbClient.query("expenses", orderBy: "id DESC");
   }
@@ -399,25 +466,19 @@ class DBHelper {
   // ====================================================
   // CONFIGURATION METHODS
   // ====================================================
-  static Future<int> saveConfig(Map<String, dynamic> data) async {
+  static Future<int> saveConfig(JsonMap data) async {
     final dbClient = await db;
     data['id'] = 1;
     return await dbClient.insert("config", data, conflictAlgorithm: ConflictAlgorithm.replace);
   }
 
-  // static Future<Map<String, dynamic>?> getConfig() async {
-  //   final dbClient = await db;
-  //   final List<Map<String, dynamic>> res = await dbClient.query("config", columns: ['googleScriptUrl'], where: "id = 1");
-  //   return res.isNotEmpty ? res.first : null;
-  // }
-
-  static Future<Map<String, dynamic>?> getConfig() async {
+  static Future<JsonMap?> getConfig() async {
     final dbClient = await db;
     final res = await dbClient.query("config", where: "id = 1");
     return res.isNotEmpty ? res.first : null;
   }
 
-  static Future<Map<String, String>> getSyncConfig() async {
+  static Future<StringMap> getSyncConfig() async {
     final row = await getConfig() ?? <String, dynamic>{};
     String s(String k) => row[k]?.toString().trim() ?? "";
     return {
@@ -426,36 +487,36 @@ class DBHelper {
     };
   }
 
-  static Map<String, dynamic> buildSyncAuth(Map<String, String> cfg) => {
+  static JsonMap buildSyncAuth(StringMap cfg) => {
     "apiKey": cfg["secretKey"],
   };
 
   static Future<String?> getAppPassword() async {
     final dbClient = await db;
-    final List<Map<String, dynamic>> res = await dbClient.query("config", columns: ['appPassword'], where: "id = 1");
+    final List<JsonMap> res = await dbClient.query("config", columns: ['appPassword'], where: "id = 1");
     return res.isNotEmpty ? res.first['appPassword'] as String? : null;
   }
 
   static Future<String?> getStatus() async {
     final dbClient = await db;
-    final List<Map<String, dynamic>> res = await dbClient.query("config", columns: ['status'], where: "id = 1");
+    final List<JsonMap> res = await dbClient.query("config", columns: ['status'], where: "id = 1");
     return res.isNotEmpty ? res.first['status'] as String? : null;
   }
 
   // ==========================================
   // ORDERS
   // ==========================================
-  static Future<int> insertOrder(Map<String, dynamic> data) async {
+  static Future<int> insertOrder(JsonMap data) async {
     final dbClient = await db;
     return await dbClient.insert("orders", data);
   }
 
-  static Future<List<Map<String, dynamic>>> getPendingOrders() async {
+  static Future<List<JsonMap>> getPendingOrders() async {
     final dbClient = await db;
     return await dbClient.query("orders", where: "status = ?", whereArgs: ["pending"], orderBy: "id DESC");
   }
 
-  static Future<List<Map<String, dynamic>>> getHistoryOrders() async {
+  static Future<List<JsonMap>> getHistoryOrders() async {
     final dbClient = await db;
     return await dbClient.query("orders", where: "status = ?", whereArgs: ["sent"], orderBy: "id DESC");
   }
@@ -480,8 +541,6 @@ class DBHelper {
   // ==========================================
   // MISC (BACKUP LOGS, MESSAGES, PINS)
   // ==========================================
-
-  // 👈 FIX: Matches BackupService signature: (date, status, issue)
   static Future<int> saveBackupStatus(String date, String status, String issue) async {
     final dbClient = await db;
     return await dbClient.insert(
@@ -491,14 +550,14 @@ class DBHelper {
     );
   }
 
-  static Future<Map<String, dynamic>?> getBackupStatus() async {
+  static Future<JsonMap?> getBackupStatus() async {
     final dbClient = await db;
     final res = await dbClient.query("backup", where: "id = 1");
     if (res.isNotEmpty) return res.first;
     return null;
   }
 
-  static Future<List<Map<String, dynamic>>> getAllTransactionsWithCustomers() async {
+  static Future<List<JsonMap>> getAllTransactionsWithCustomers() async {
     final dbClient = await db;
     return await dbClient.rawQuery('''
     SELECT t.id, t.amount, t.date, t.note, c.name as customerName
@@ -513,7 +572,7 @@ class DBHelper {
     await dbClient.insert("messages", {"customerId": customerId, "message": message, "date": date});
   }
 
-  static Future<List<Map<String, dynamic>>> getMessages(int customerId) async {
+  static Future<List<JsonMap>> getMessages(int customerId) async {
     final dbClient = await db;
     return await dbClient.query("messages", where: "customerId = ?", whereArgs: [customerId], orderBy: "id DESC");
   }
@@ -554,9 +613,9 @@ class DBHelper {
     await dbClient.insert('price_agreements', {'measurementId': measurementId, 'priceListJson': priceListJson, 'sentMessage': sentMessage, 'createdAt': now});
   }
 
-  static Future<Map<String, dynamic>?> getPriceAgreement(int measurementId) async {
+  static Future<JsonMap?> getPriceAgreement(int measurementId) async {
     final dbClient = await db;
-    final List<Map<String, dynamic>> maps = await dbClient.query('price_agreements', where: 'measurementId = ?', whereArgs: [measurementId], orderBy: 'id DESC', limit: 1);
+    final List<JsonMap> maps = await dbClient.query('price_agreements', where: 'measurementId = ?', whereArgs: [measurementId], orderBy: 'id DESC', limit: 1);
     if (maps.isNotEmpty) return maps.first;
     return null;
   }
@@ -572,7 +631,7 @@ class DBHelper {
     return res.map((e) => e['name'] as String).toList();
   }
 
-  static Future<List<Map<String, dynamic>>> getTableStructure(String tableName) async {
+  static Future<List<JsonMap>> getTableStructure(String tableName) async {
     final dbClient = await db;
     return await dbClient.rawQuery("PRAGMA table_info($tableName)");
   }
@@ -612,7 +671,7 @@ class DBHelper {
 
   static Future<void> saveReceiptCalculation(int customerId, String calculationJson) async {
     final dbClient = await db;
-    final List<Map<String, dynamic>> existing = await dbClient.query(
+    final List<JsonMap> existing = await dbClient.query(
       'receipt_calculations',
       where: 'customerId = ?',
       whereArgs: [customerId],
@@ -647,9 +706,6 @@ class DBHelper {
     return 0.0;
   }
 
-
-  ////////////////////////////////////////////////////////////////
-  // Insert a new calculation (auto-generates id and datetime)
   static Future<int> insertReceiptCalculation(int customerId, String itemsJson) async {
     final dbClient = await db;
     String currentDatetime = DateTime.now().toIso8601String();
@@ -664,7 +720,6 @@ class DBHelper {
     );
   }
 
-  // Update an existing draft/calculation by ID
   static Future<int> updateReceiptCalculation(int id, String itemsJson) async {
     final dbClient = await db;
     String updatedDatetime = DateTime.now().toIso8601String();
@@ -680,21 +735,20 @@ class DBHelper {
     );
   }
 
-  // Fetch all calculations for a specific customer
-  static Future<List<Map<String, dynamic>>> getCustomerCalculations(int customerId) async {
+  static Future<List<JsonMap>> getCustomerCalculations(int customerId) async {
     final dbClient = await db;
     return await dbClient.query(
       'receipt_calculations',
       where: 'customerId = ?',
       whereArgs: [customerId],
-      orderBy: 'datetime DESC' // Latest first
+      orderBy: 'datetime DESC'
     );
   }
-  //////////////////////////////////////////////////////////////////////////
-  static Future<String?> getSpecificReceiptCalculation(int customerId, String targetBillId) async {
-    final dbClient = await db; // use your actual database instance variable
 
-    final List<Map<String, dynamic>> maps = await dbClient.query(
+  static Future<String?> getSpecificReceiptCalculation(int customerId, String targetBillId) async {
+    final dbClient = await db;
+
+    final List<JsonMap> maps = await dbClient.query(
       'receipt_calculations',
       columns: ['calculationJson'],
       where: 'customerId = ? AND id = ?',
@@ -707,8 +761,6 @@ class DBHelper {
     return null;
   }
 
-
-  // Delete calculation record by ID
   static Future<void> deleteReceiptCalculation(int id) async {
     final dbClient = await db;
     await dbClient.delete(
@@ -718,5 +770,104 @@ class DBHelper {
     );
   }
 
+  // ==========================================
+  // APP SETTINGS (SHOP CUSTOMIZATION)
+  // ==========================================
+  static Future<JsonMap> getAppSettings() async {
+    final dbClient = await db;
+    final res = await dbClient.query("app_settings", where: "id = 1");
+    if (res.isNotEmpty) {
+      final row = res.first;
+      return {
+        'id': 1,
+        'appIcon': row['appIcon']?.toString() ?? '',
+        'appLogo': row['appLogo']?.toString() ?? '',
+        'appBanner': row['appBanner']?.toString() ?? '',
+        'galleryWebLink': row['galleryWebLink']?.toString() ?? '',
+        'ownerName': row['ownerName']?.toString() ?? '',
+        'ownerPhoto': row['ownerPhoto']?.toString() ?? '',
+        'shopName': row['shopName']?.toString() ?? '',
+        'shortDescription': row['shortDescription']?.toString() ?? '',
+        'shopPhone': row['shopPhone']?.toString() ?? '',
+        'shopEmail': row['shopEmail']?.toString() ?? '',
+        'shopAddress': row['shopAddress']?.toString() ?? '',
+        'shopDescription': row['shopDescription']?.toString() ?? '',
+        'websiteLink': row['websiteLink']?.toString() ?? '',
+        'externalQrImage': row['externalQrImage']?.toString() ?? '',
+        'shopStampImage': row['shopStampImage']?.toString() ?? '',
+        'upiId': row['upiId']?.toString() ?? '',
+        'gstNumber': row['gstNumber']?.toString() ?? '',
+        'socialLink1': row['socialLink1']?.toString() ?? '',
+        'socialLink2': row['socialLink2']?.toString() ?? '',
+        'updatedAt': row['updatedAt']?.toString() ?? '',
+      };
+    }
+    return {
+      'id': 1,
+      'appIcon': '',
+      'appLogo': '',
+      'appBanner': '',
+      'galleryWebLink': '',
+      'ownerName': '',
+      'ownerPhoto': '',
+      'shopName': '',
+      'shortDescription': '',
+      'shopPhone': '',
+      'shopEmail': '',
+      'shopAddress': '',
+      'shopDescription': '',
+      'websiteLink': '',
+      'externalQrImage': '',
+      'shopStampImage': '',
+      'upiId': '',
+      'gstNumber': '',
+      'socialLink1': '',
+      'socialLink2': '',
+      'updatedAt': '',
+    };
+  }
 
+  // Merges partial or full updates so existing fields are never wiped accidentally.
+  static Future<int> saveAppSettings(JsonMap data) async {
+    final dbClient = await db;
+    final existing = await getAppSettings();
+    String pick(String key) =>
+    (data.containsKey(key) ? data[key] : existing[key])?.toString() ?? '';
+
+    final JsonMap row = {
+      'id': 1,
+      'appIcon': pick('appIcon'),
+      'appLogo': pick('appLogo'),
+      'appBanner': pick('appBanner'),
+      'galleryWebLink': pick('galleryWebLink'),
+      'ownerName': pick('ownerName'),
+      'ownerPhoto': pick('ownerPhoto'),
+      'shopName': pick('shopName'),
+      'shortDescription': pick('shortDescription'),
+      'shopPhone': pick('shopPhone'),
+      'shopEmail': pick('shopEmail'),
+      'shopAddress': pick('shopAddress'),
+      'shopDescription': pick('shopDescription'),
+      'websiteLink': pick('websiteLink'),
+      'externalQrImage': pick('externalQrImage'),
+      'shopStampImage': pick('shopStampImage'),
+      'upiId': pick('upiId'),
+      'gstNumber': pick('gstNumber'),
+      'socialLink1': pick('socialLink1'),
+      'socialLink2': pick('socialLink2'),
+      'updatedAt': DateTime.now().toIso8601String(),
+    };
+
+    return await dbClient.insert(
+      "app_settings",
+      row,
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  static Future<String> getAppSettingValue(String key, {String fallback = ''}) async {
+    final settings = await getAppSettings();
+    final value = settings[key]?.toString().trim() ?? '';
+    return value.isNotEmpty ? value : fallback;
+  }
 }
