@@ -1,4 +1,3 @@
-
 import 'dart:io';
 import 'package:flutter/material.dart';
 import '../models/measurement.dart';
@@ -9,7 +8,8 @@ import 'canvas_page.dart';
 import 'measurement_form_page.dart';
 import 'customer_detail_page.dart';
 import 'set_price_page.dart';
-import '../backup_service.dart'; // Add this line
+import 'role_selection_page.dart';
+import '../backup_service.dart';
 
 class MeasurementDetailPage extends StatefulWidget {
   final Measurement measurement;
@@ -21,8 +21,9 @@ class MeasurementDetailPage extends StatefulWidget {
 }
 
 class _MeasurementDetailPageState extends State<MeasurementDetailPage> {
-  List<Map<String, dynamic>> _records = [];
+  List _records = [];
   bool _isLoading = true;
+  bool _isOwner = false; // Defaults to false (locked) until Owner role is verified
 
   // Modern Color Palette
   final Color primaryColor = const Color(0xFF4F46E5); // Indigo
@@ -35,12 +36,20 @@ class _MeasurementDetailPageState extends State<MeasurementDetailPage> {
   @override
   void initState() {
     super.initState();
+    _checkOwnerRole();
     _loadRecords();
+  }
+
+  Future<void> _checkOwnerRole() async {
+    final bool owner = await RoleAuthHelper.isOwnerVerified();
+    if (!mounted) return;
+    setState(() => _isOwner = owner);
   }
 
   Future<void> _loadRecords() async {
     setState(() => _isLoading = true);
     final data = await DBHelper.getDetailedMeasurements(widget.measurement.id!);
+    if (!mounted) return;
     setState(() {
       _records = data;
       _isLoading = false;
@@ -64,10 +73,9 @@ class _MeasurementDetailPageState extends State<MeasurementDetailPage> {
     final customers = await DBHelper.getCustomers();
     try {
       return customers.firstWhere((c) =>
-      c.name == widget.measurement.name &&
-      c.phone == widget.measurement.phone &&
-      c.address == widget.measurement.address
-      );
+          c.name == widget.measurement.name &&
+          c.phone == widget.measurement.phone &&
+          c.address == widget.measurement.address);
     } catch (e) {
       return null;
     }
@@ -77,10 +85,9 @@ class _MeasurementDetailPageState extends State<MeasurementDetailPage> {
   // 🔥 HELPER: Create New Customer
   // ==========================================
   Future<Customer> _createNewCustomer() async {
-
     String now =
-    "${DateTime.now().day}-${DateTime.now().month}-${DateTime.now().year} "
-    "${DateTime.now().hour}:${DateTime.now().minute}";
+        "${DateTime.now().day}-${DateTime.now().month}-${DateTime.now().year} "
+        "${DateTime.now().hour}:${DateTime.now().minute}";
 
     Customer newCustomer = Customer(
       name: widget.measurement.name,
@@ -88,7 +95,7 @@ class _MeasurementDetailPageState extends State<MeasurementDetailPage> {
       address: widget.measurement.address,
       due: "0",
       images: "",
-      createdAt: now
+      createdAt: now,
     );
 
     await DBHelper.insert(newCustomer);
@@ -101,20 +108,22 @@ class _MeasurementDetailPageState extends State<MeasurementDetailPage> {
   // 🔥 ACTION: Handle Menu Clicks
   // ==========================================
   Future<void> _handleMenuAction(String action) async {
-
     // 1. Redirect for Price Setting (Passes the current measurement)
     if (action == 'set_price') {
       if (mounted) {
         Navigator.push(
           context,
           MaterialPageRoute(
-            // Pass the current measurement object here
             builder: (context) => SetPricePage(measurement: widget.measurement),
           ),
         );
       }
       return;
     }
+
+    // 🔒 STRICT LOCK: Member users can never open CustomerDetailPage or account actions
+    final bool isOwner = await RoleAuthHelper.isOwnerVerified();
+    if (!isOwner) return;
 
     Customer? existingCustomer = await _getExistingCustomer();
 
@@ -135,7 +144,6 @@ class _MeasurementDetailPageState extends State<MeasurementDetailPage> {
 
     // RULE 2: If customer does NOT exist
     if (action == 'add_customer') {
-      // Create and redirect
       Customer newCust = await _createNewCustomer();
 
       // 🟢 Trigger Backup for new customer creation
@@ -152,15 +160,16 @@ class _MeasurementDetailPageState extends State<MeasurementDetailPage> {
         );
       }
     } else if (action == 'add_advance') {
-      // Open form to add advance
       _showAdvanceMoneyBottomSheet();
     }
   }
 
   // ==========================================
-  // 🔥 ACTION: Add Advance Money Bottom Sheet
+  // 🔥 ACTION: Add Advance Money Bottom Sheet (OWNER ONLY)
   // ==========================================
   void _showAdvanceMoneyBottomSheet() {
+    if (!_isOwner) return;
+
     final TextEditingController amountCtrl = TextEditingController();
     bool sendSMS = widget.measurement.phone.isNotEmpty;
 
@@ -174,7 +183,9 @@ class _MeasurementDetailPageState extends State<MeasurementDetailPage> {
             return Container(
               padding: EdgeInsets.only(
                 bottom: MediaQuery.of(context).viewInsets.bottom,
-                left: 20, right: 20, top: 16
+                left: 20,
+                right: 20,
+                top: 16,
               ),
               decoration: const BoxDecoration(
                 color: Colors.white,
@@ -185,15 +196,22 @@ class _MeasurementDetailPageState extends State<MeasurementDetailPage> {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Container(
-                      width: 50, height: 5,
-                      decoration: BoxDecoration(color: Colors.grey.shade300, borderRadius: BorderRadius.circular(10)),
+                      width: 50,
+                      height: 5,
+                      decoration: BoxDecoration(
+                        color: Colors.grey.shade300,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
                     ),
                     const SizedBox(height: 20),
                     const Row(
                       children: [
                         Icon(Icons.payments_rounded, color: Colors.green, size: 28),
                         SizedBox(width: 10),
-                        Text("Add Advance Money", style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+                        Text(
+                          "Add Advance Money",
+                          style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+                        ),
                       ],
                     ),
                     const SizedBox(height: 20),
@@ -219,138 +237,140 @@ class _MeasurementDetailPageState extends State<MeasurementDetailPage> {
                             activeColor: Colors.green.shade600,
                             onChanged: (v) => setModalState(() => sendSMS = v ?? false),
                           ),
-                          const Text("Send SMS Notification", style: TextStyle(fontWeight: FontWeight.w500)),
+                          const Text(
+                            "Send SMS Notification",
+                            style: TextStyle(fontWeight: FontWeight.w500),
+                          ),
                         ],
                       ),
-                      const SizedBox(height: 20),
+                    const SizedBox(height: 20),
 
-                      SizedBox(
-                        width: double.infinity,
-                        height: 55,
-                        child: ElevatedButton(
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: Colors.green.shade600,
-                            foregroundColor: Colors.white,
-                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                          ),
-                          onPressed: () async {
-                            if (amountCtrl.text.isEmpty) {
-                              ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Please enter amount.")));
-                              return;
-                            }
+                    SizedBox(
+                      width: double.infinity,
+                      height: 55,
+                      child: ElevatedButton(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: Colors.green.shade600,
+                          foregroundColor: Colors.white,
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                        ),
+                        onPressed: () async {
+                          // 🔒 Final safety check before creating customer or navigating
+                          if (!await RoleAuthHelper.isOwnerVerified()) return;
 
-                            double? amount = double.tryParse(amountCtrl.text);
-                            if (amount == null || amount <= 0) {
-                              ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Invalid amount.")));
-                              return;
-                            }
-
-                            // 1. We already know customer doesn't exist, so create them
-                            Customer newCust = await _createNewCustomer();
-
-                            final now = DateTime.now();
-
-                            String dateTime =
-                            "${now.day}-${now.month}-${now.year} "
-                            "${now.hour % 12 == 0 ? 12 : now.hour % 12}:${now.minute.toString().padLeft(2, '0')} ${now.hour >= 12 ? "PM" : "AM"}";
-
-                            // 2. Add transaction
-                            await DBHelper.insertTransaction(
-                              newCust.id!,
-                              amount.toStringAsFixed(2),
-                              dateTime,
-                              "Advance Payment from Measurement"
+                          if (amountCtrl.text.isEmpty) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(content: Text("Please enter amount.")),
                             );
-
-                            // 3. Update the Due amount (subtracting advance makes it negative or 0)
-                            double newDue = 0.0 - amount;
-                            await DBHelper.updateCustomerDue(newCust.id!, newDue);
-                            newCust.due = newDue.toStringAsFixed(2);
-
-                            // 4. Navigate to Customer Detail Page FIRST
-                            if (context.mounted) {
-                              Navigator.pop(context); // Close bottom sheet
-
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(content: Text("Customer created & Advance added! Opening Profile..."), backgroundColor: Colors.green)
-                              );
-
-                              Navigator.pushReplacement(
-                                context,
-                                MaterialPageRoute(
-                                  builder: (context) => CustomerDetailPage(c: newCust),
-                                ),
-                              );
-                            }
-
-
-
-                            // ✅ NEW ORDER
-
-                            // 1. Trigger Cloud Backup for newly created customer & advance transaction
-                            BackupService.autoBackupOnAppOpen();
-
-                            if (sendSMS && widget.measurement.phone.isNotEmpty) {
-                              await Future.delayed(const Duration(milliseconds: 400));
-
-                              final settings = await DBHelper.getAppSettings();
-                              final String savedShopName = settings['shopName']?.toString().trim() ?? '';
-                        final String shopName =
-                        savedShopName.isNotEmpty ? savedShopName : 'Asha Grill House';
-
-                        String? status = await DBHelper.getStatus();
-                        String msg;
-
-                        final String digits = widget.measurement.phone.replaceAll(RegExp(r'\D'), '');
-                        final String last10 =
-                        digits.length >= 10 ? digits.substring(digits.length - 10) : digits;
-
-                        if (status == "active") {
-                          msg = "Dear ${widget.measurement.name}\n"
-                          "We have received your advance payment of Rs. $amount. Thank you!\n\n"
-                          "- $shopName\n"
-                          "View details: https://ashagrillhouse.github.io/site/bill.html?q=$last10";
-                        } else {
-                          msg = "Dear ${widget.measurement.name}\n"
-                          "We have received your advance payment of Rs. $amount. Thank you!\n\n"
-                          "- $shopName";
-                        }
-
-                        String nowStr =
-                        "${DateTime.now().day}-${DateTime.now().month}-${DateTime.now().year} "
-                        "${DateTime.now().hour}:${DateTime.now().minute}";
-
-                          // 2. Save message to Local DB FIRST
-                          if (newCust.id != null) {
-                            await DBHelper.insertMessage(newCust.id!, msg, nowStr);
-                          } else {
-                            debugPrint("Error: Customer ID is missing!");
+                            return;
                           }
 
-                          // 3. Open SMS App LAST
-                          await SmsHelper.sendSMS(phone: widget.measurement.phone, message: msg);
+                          double? amount = double.tryParse(amountCtrl.text);
+                          if (amount == null || amount <= 0) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(content: Text("Invalid amount.")),
+                            );
+                            return;
+                          }
+
+                          // 1. We already know customer doesn't exist, so create them
+                          Customer newCust = await _createNewCustomer();
+
+                          final now = DateTime.now();
+
+                          String dateTime =
+                              "${now.day}-${now.month}-${now.year} "
+                              "${now.hour % 12 == 0 ? 12 : now.hour % 12}:${now.minute.toString().padLeft(2, '0')} ${now.hour >= 12 ? "PM" : "AM"}";
+
+                          // 2. Add transaction
+                          await DBHelper.insertTransaction(
+                            newCust.id!,
+                            amount.toStringAsFixed(2),
+                            dateTime,
+                            "Advance Payment from Measurement",
+                          );
+
+                          // 3. Update the Due amount (subtracting advance makes it negative or 0)
+                          double newDue = 0.0 - amount;
+                          await DBHelper.updateCustomerDue(newCust.id!, newDue);
+                          newCust.due = newDue.toStringAsFixed(2);
+
+                          // 4. Navigate to Customer Detail Page FIRST
+                          if (context.mounted) {
+                            Navigator.pop(context); // Close bottom sheet
+
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text("Customer created & Advance added! Opening Profile..."),
+                                backgroundColor: Colors.green,
+                              ),
+                            );
+
+                            Navigator.pushReplacement(
+                              context,
+                              MaterialPageRoute(
+                                builder: (context) => CustomerDetailPage(c: newCust),
+                              ),
+                            );
+                          }
+
+                          // 1. Trigger Cloud Backup for newly created customer & advance transaction
+                          BackupService.autoBackupOnAppOpen();
+
+                          if (sendSMS && widget.measurement.phone.isNotEmpty) {
+                            await Future.delayed(const Duration(milliseconds: 400));
+
+                            final settings = await DBHelper.getAppSettings();
+                            final String savedShopName = settings['shopName']?.toString().trim() ?? '';
+                            final String shopName =
+                                savedShopName.isNotEmpty ? savedShopName : 'Asha Grill House';
+
+                            String? status = await DBHelper.getStatus();
+                            String msg;
+
+                            final String digits =
+                                widget.measurement.phone.replaceAll(RegExp(r'\D'), '');
+                            final String last10 =
+                                digits.length >= 10 ? digits.substring(digits.length - 10) : digits;
+
+                            if (status == "active") {
+                              msg = "Dear ${widget.measurement.name}\n"
+                                  "We have received your advance payment of Rs. $amount. Thank you!\n\n"
+                                  "- $shopName\n"
+                                  "View details: https://ashagrillhouse.github.io/site/bill.html?q=$last10";
+                            } else {
+                              msg = "Dear ${widget.measurement.name}\n"
+                                  "We have received your advance payment of Rs. $amount. Thank you!\n\n"
+                                  "- $shopName";
                             }
 
+                            String nowStr =
+                                "${DateTime.now().day}-${DateTime.now().month}-${DateTime.now().year} "
+                                "${DateTime.now().hour}:${DateTime.now().minute}";
 
+                            // 2. Save message to Local DB FIRST
+                            if (newCust.id != null) {
+                              await DBHelper.insertMessage(newCust.id!, msg, nowStr);
+                            } else {
+                              debugPrint("Error: Customer ID is missing!");
+                            }
 
-
-
-
-
-
-
-
-
-                          },
-                          child: const Text("SUBMIT ADVANCE", style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                            // 3. Open SMS App LAST
+                            await SmsHelper.sendSMS(phone: widget.measurement.phone, message: msg);
+                          }
+                        },
+                        child: const Text(
+                          "SUBMIT ADVANCE",
+                          style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
                         ),
                       ),
-                      const SizedBox(height: 30),
+                    ),
+                    const SizedBox(height: 30),
                   ],
                 ),
               ),
             );
-          }
+          },
         );
       },
     );
@@ -373,12 +393,15 @@ class _MeasurementDetailPageState extends State<MeasurementDetailPage> {
               child: Image.file(
                 File(imagePath),
                 fit: BoxFit.contain,
-                errorBuilder: (context, error, stackTrace) => Column(
+                errorBuilder: (context, error, stackTrace) => const Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    const Icon(Icons.broken_image_rounded, color: Colors.white38, size: 80),
-                    const SizedBox(height: 16),
-                    const Text("Image file not found on device", style: TextStyle(color: Colors.white54, fontSize: 16)),
+                    Icon(Icons.broken_image_rounded, color: Colors.white38, size: 80),
+                    SizedBox(height: 16),
+                    Text(
+                      "Image file not found on device",
+                      style: TextStyle(color: Colors.white54, fontSize: 16),
+                    ),
                   ],
                 ),
               ),
@@ -415,9 +438,15 @@ class _MeasurementDetailPageState extends State<MeasurementDetailPage> {
                 width: 48,
                 height: 5,
                 margin: const EdgeInsets.only(bottom: 24),
-                decoration: BoxDecoration(color: Colors.grey.shade300, borderRadius: BorderRadius.circular(10)),
+                decoration: BoxDecoration(
+                  color: Colors.grey.shade300,
+                  borderRadius: BorderRadius.circular(10),
+                ),
               ),
-              Text("Add Measurement", style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: textDark)),
+              Text(
+                "Add Measurement",
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: textDark),
+              ),
               const SizedBox(height: 24),
 
               Row(
@@ -431,7 +460,9 @@ class _MeasurementDetailPageState extends State<MeasurementDetailPage> {
                       Navigator.pop(context);
                       final result = await Navigator.push(
                         context,
-                        MaterialPageRoute(builder: (context) => MeasurementFormPage(customer: widget.measurement)),
+                        MaterialPageRoute(
+                          builder: (context) => MeasurementFormPage(customer: widget.measurement),
+                        ),
                       );
                       if (result == true) _loadRecords();
                     },
@@ -444,7 +475,9 @@ class _MeasurementDetailPageState extends State<MeasurementDetailPage> {
                       Navigator.pop(context);
                       final savedImagePath = await Navigator.push(
                         context,
-                        MaterialPageRoute(builder: (context) => CanvasPage(customerName: widget.measurement.name)),
+                        MaterialPageRoute(
+                          builder: (context) => CanvasPage(customerName: widget.measurement.name),
+                        ),
                       );
 
                       if (savedImagePath != null) {
@@ -478,25 +511,33 @@ class _MeasurementDetailPageState extends State<MeasurementDetailPage> {
     return Scaffold(
       backgroundColor: bgColor,
       appBar: AppBar(
-        title: Text("খদ্দেরের বিস্তারিত মাপ ", style: TextStyle(fontWeight: FontWeight.w700, color: textDark, fontSize: 18)),
+        title: Text(
+          "খদ্দেরের বিস্তারিত মাপ ",
+          style: TextStyle(fontWeight: FontWeight.w700, color: textDark, fontSize: 18),
+        ),
         backgroundColor: cardColor,
         elevation: 1,
         iconTheme: IconThemeData(color: textDark),
         centerTitle: true,
-        // 🔥 Updated Dropdown Menu
+        // 🔒 Member users only see 'দরদাম নিশ্চিত করুন' (Customer & Advance options are Owner-only)
         actions: [
           PopupMenuButton<String>(
             icon: Icon(Icons.more_vert, color: textDark),
             onSelected: _handleMenuAction,
             itemBuilder: (BuildContext context) => [
-              const PopupMenuItem(
-                value: 'add_customer',
-                child: Text('হিসাবে যুক্ত করুন', style: TextStyle(fontWeight: FontWeight.w500)),
-              ),
-              const PopupMenuItem(
-                value: 'add_advance',
-                child: Text('অ্যাডভান্স টাকা নথিভুক্ত করুন', style: TextStyle(fontWeight: FontWeight.w500)),
-              ),
+              if (_isOwner)
+                const PopupMenuItem(
+                  value: 'add_customer',
+                  child: Text('হিসাবে যুক্ত করুন', style: TextStyle(fontWeight: FontWeight.w500)),
+                ),
+              if (_isOwner)
+                const PopupMenuItem(
+                  value: 'add_advance',
+                  child: Text(
+                    'অ্যাডভান্স টাকা নথিভুক্ত করুন',
+                    style: TextStyle(fontWeight: FontWeight.w500),
+                  ),
+                ),
               const PopupMenuItem(
                 value: 'set_price',
                 child: Text('দরদাম নিশ্চিত করুন', style: TextStyle(fontWeight: FontWeight.w500)),
@@ -505,71 +546,9 @@ class _MeasurementDetailPageState extends State<MeasurementDetailPage> {
           ),
         ],
       ),
-
-
-
-
       body: Column(
         children: [
-
-
-
-
-          // // 📦 TOP SECTION: Compact Profile Card
-          // Container(
-          //   margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-          //   padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-          //   decoration: BoxDecoration(
-          //     gradient: LinearGradient(
-          //       colors: [primaryColor, primaryLight],
-          //       begin: Alignment.topLeft,
-          //       end: Alignment.bottomRight,
-          //     ),
-          //     borderRadius: BorderRadius.circular(20),
-          //     boxShadow: [BoxShadow(color: primaryColor.withOpacity(0.3), blurRadius: 10, offset: const Offset(0, 4))],
-          //   ),
-          //   child: Row(
-          //     children: [
-          //       CircleAvatar(
-          //         radius: 20,
-          //         backgroundColor: Colors.white.withOpacity(0.9),
-          //         child: Text(
-          //           widget.measurement.name.isNotEmpty ? widget.measurement.name[0].toUpperCase() : '?',
-          //           style: TextStyle(color: primaryColor, fontSize: 18, fontWeight: FontWeight.bold),
-          //         ),
-          //       ),
-          //       const SizedBox(width: 12),
-          //       Expanded(
-          //         child: Column(
-          //           crossAxisAlignment: CrossAxisAlignment.start,
-          //           children: [
-          //             Text(
-          //               widget.measurement.name,
-          //               style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.white),
-          //             ),
-          //             const SizedBox(height: 2),
-          //             if (widget.measurement.phone.isNotEmpty)
-          //               _buildCompactWhiteInfoRow(Icons.phone_rounded, widget.measurement.phone),
-          //               if (widget.measurement.address.isNotEmpty)
-          //                 _buildCompactWhiteInfoRow(Icons.location_on_rounded, widget.measurement.address),
-          //           ],
-          //         ),
-          //       ),
-          //       InkWell(
-          //         onTap: _showAddOptionsBottomSheet,
-          //         borderRadius: BorderRadius.circular(12),
-          //         child: Container(
-          //           padding: const EdgeInsets.all(8),
-          //           decoration: BoxDecoration(color: Colors.white.withOpacity(0.2), borderRadius: BorderRadius.circular(12)),
-          //           child: const Icon(Icons.add_rounded, color: Colors.white, size: 24),
-          //         ),
-          //       ),
-          //     ],
-          //   ),
-          // ),
-
-
-          // 📦 TOP SECTION: Compact Profile Card (Clickable Name, Avatar, Phone, Address)
+          // 📦 TOP SECTION: Compact Profile Card (Tapping card navigates to Customer ONLY for Owner)
           Container(
             margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
@@ -580,23 +559,34 @@ class _MeasurementDetailPageState extends State<MeasurementDetailPage> {
                 end: Alignment.bottomRight,
               ),
               borderRadius: BorderRadius.circular(20),
-              boxShadow: [BoxShadow(color: primaryColor.withOpacity(0.3), blurRadius: 10, offset: const Offset(0, 4))],
+              boxShadow: [
+                BoxShadow(
+                  color: primaryColor.withOpacity(0.3),
+                  blurRadius: 10,
+                  offset: const Offset(0, 4),
+                )
+              ],
             ),
             child: Row(
               children: [
-                // 🔥 Wrapped Left Side with GestureDetector to trigger 'add_customer' navigation
                 Expanded(
                   child: GestureDetector(
                     behavior: HitTestBehavior.opaque,
-                    onTap: () => _handleMenuAction('add_customer'),
+                    onTap: _isOwner ? () => _handleMenuAction('add_customer') : null,
                     child: Row(
                       children: [
                         CircleAvatar(
                           radius: 20,
                           backgroundColor: Colors.white.withOpacity(0.9),
                           child: Text(
-                            widget.measurement.name.isNotEmpty ? widget.measurement.name[0].toUpperCase() : '?',
-                            style: TextStyle(color: primaryColor, fontSize: 18, fontWeight: FontWeight.bold),
+                            widget.measurement.name.isNotEmpty
+                                ? widget.measurement.name[0].toUpperCase()
+                                : '?',
+                            style: TextStyle(
+                              color: primaryColor,
+                              fontSize: 18,
+                              fontWeight: FontWeight.bold,
+                            ),
                           ),
                         ),
                         const SizedBox(width: 12),
@@ -606,13 +596,23 @@ class _MeasurementDetailPageState extends State<MeasurementDetailPage> {
                             children: [
                               Text(
                                 widget.measurement.name,
-                                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.white),
+                                style: const TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.bold,
+                                  color: Colors.white,
+                                ),
                               ),
                               const SizedBox(height: 2),
                               if (widget.measurement.phone.isNotEmpty)
-                                _buildCompactWhiteInfoRow(Icons.phone_rounded, widget.measurement.phone),
-                                if (widget.measurement.address.isNotEmpty)
-                                  _buildCompactWhiteInfoRow(Icons.location_on_rounded, widget.measurement.address),
+                                _buildCompactWhiteInfoRow(
+                                  Icons.phone_rounded,
+                                  widget.measurement.phone,
+                                ),
+                              if (widget.measurement.address.isNotEmpty)
+                                _buildCompactWhiteInfoRow(
+                                  Icons.location_on_rounded,
+                                  widget.measurement.address,
+                                ),
                             ],
                           ),
                         ),
@@ -621,13 +621,15 @@ class _MeasurementDetailPageState extends State<MeasurementDetailPage> {
                   ),
                 ),
                 const SizedBox(width: 8),
-                // Left Add Button untouched to still toggle its own bottom sheet menu
                 InkWell(
                   onTap: _showAddOptionsBottomSheet,
                   borderRadius: BorderRadius.circular(12),
                   child: Container(
                     padding: const EdgeInsets.all(8),
-                    decoration: BoxDecoration(color: Colors.white.withOpacity(0.2), borderRadius: BorderRadius.circular(12)),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withOpacity(0.2),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
                     child: const Icon(Icons.add_rounded, color: Colors.white, size: 24),
                   ),
                 ),
@@ -635,26 +637,20 @@ class _MeasurementDetailPageState extends State<MeasurementDetailPage> {
             ),
           ),
 
-
-
-
-
-
-
           // 📄 MIDDLE SECTION: Scrollable Records List
           Expanded(
             child: _isLoading
-            ? Center(child: CircularProgressIndicator(color: primaryColor))
-            : _records.isEmpty
-            ? _buildEmptyState()
-            : ListView.builder(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-              physics: const BouncingScrollPhysics(),
-              itemCount: _records.length,
-              itemBuilder: (context, index) {
-                return _buildMeasurementCard(_records[index]);
-              },
-            ),
+                ? Center(child: CircularProgressIndicator(color: primaryColor))
+                : _records.isEmpty
+                    ? _buildEmptyState()
+                    : ListView.builder(
+                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                        physics: const BouncingScrollPhysics(),
+                        itemCount: _records.length,
+                        itemBuilder: (context, index) {
+                          return _buildMeasurementCard(_records[index]);
+                        },
+                      ),
           ),
         ],
       ),
@@ -671,7 +667,13 @@ class _MeasurementDetailPageState extends State<MeasurementDetailPage> {
       decoration: BoxDecoration(
         color: cardColor,
         borderRadius: BorderRadius.circular(20),
-        boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.08), blurRadius: 10, offset: const Offset(0, 4))],
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.08),
+            blurRadius: 10,
+            offset: const Offset(0, 4),
+          )
+        ],
       ),
       child: Padding(
         padding: const EdgeInsets.all(16),
@@ -688,7 +690,11 @@ class _MeasurementDetailPageState extends State<MeasurementDetailPage> {
                     const SizedBox(width: 6),
                     Text(
                       _formatDate(item['createdAt']),
-                      style: TextStyle(fontSize: 12, color: textMuted, fontWeight: FontWeight.w600),
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: textMuted,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                   ],
                 ),
@@ -700,12 +706,21 @@ class _MeasurementDetailPageState extends State<MeasurementDetailPage> {
                       builder: (context) => AlertDialog(
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
                         title: const Text("Delete Record", style: TextStyle(fontSize: 18)),
-                        content: const Text("Are you sure you want to permanently delete this measurement?", style: TextStyle(fontSize: 14)),
+                        content: const Text(
+                          "Are you sure you want to permanently delete this measurement?",
+                          style: TextStyle(fontSize: 14),
+                        ),
                         actions: [
-                          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text("Cancel")),
-                          TextButton(onPressed: () => Navigator.pop(context, true), child: const Text("Delete", style: TextStyle(color: Colors.red))),
+                          TextButton(
+                            onPressed: () => Navigator.pop(context, false),
+                            child: const Text("Cancel"),
+                          ),
+                          TextButton(
+                            onPressed: () => Navigator.pop(context, true),
+                            child: const Text("Delete", style: TextStyle(color: Colors.red)),
+                          ),
                         ],
-                      )
+                      ),
                     );
                     if (confirm == true) {
                       await DBHelper.deleteDetailedMeasurement(item['id']);
@@ -715,7 +730,10 @@ class _MeasurementDetailPageState extends State<MeasurementDetailPage> {
                   },
                   child: Container(
                     padding: const EdgeInsets.all(6),
-                    decoration: BoxDecoration(color: Colors.red.withOpacity(0.1), shape: BoxShape.circle),
+                    decoration: BoxDecoration(
+                      color: Colors.red.withOpacity(0.1),
+                      shape: BoxShape.circle,
+                    ),
                     child: const Icon(Icons.delete_outline_rounded, color: Colors.red, size: 16),
                   ),
                 ),
@@ -748,22 +766,40 @@ class _MeasurementDetailPageState extends State<MeasurementDetailPage> {
                             borderRadius: BorderRadius.circular(12),
                             border: Border.all(color: Colors.grey.shade300, width: 1),
                             boxShadow: [
-                              BoxShadow(color: Colors.black.withOpacity(0.04), blurRadius: 4, offset: const Offset(0, 2))
-                            ]
+                              BoxShadow(
+                                color: Colors.black.withOpacity(0.04),
+                                blurRadius: 4,
+                                offset: const Offset(0, 2),
+                              )
+                            ],
                           ),
                           child: Column(
                             mainAxisAlignment: MainAxisAlignment.center,
                             children: [
-                              Icon(Icons.image_not_supported_rounded, color: Colors.grey.shade400, size: 24),
+                              Icon(
+                                Icons.image_not_supported_rounded,
+                                color: Colors.grey.shade400,
+                                size: 24,
+                              ),
                               const SizedBox(height: 4),
-                              Text("Image Missing", style: TextStyle(color: Colors.grey.shade500, fontSize: 11, fontWeight: FontWeight.bold)),
+                              Text(
+                                "Image Missing",
+                                style: TextStyle(
+                                  color: Colors.grey.shade500,
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
                             ],
                           ),
                         ),
                       ),
                       Container(
                         padding: const EdgeInsets.all(6),
-                        decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(20)),
+                        decoration: BoxDecoration(
+                          color: Colors.black54,
+                          borderRadius: BorderRadius.circular(20),
+                        ),
                         child: const Icon(Icons.zoom_out_map, color: Colors.white, size: 18),
                       )
                     ],
@@ -779,30 +815,32 @@ class _MeasurementDetailPageState extends State<MeasurementDetailPage> {
                 children: [
                   if ((item['height'] ?? '').isNotEmpty)
                     Expanded(child: _buildDataPill("Height", item['height'], Icons.height_rounded)),
-                    if ((item['height'] ?? '').isNotEmpty && (item['length'] ?? '').isNotEmpty)
-                      const SizedBox(width: 12),
-                      if ((item['length'] ?? '').isNotEmpty)
-                        Expanded(child: _buildDataPill("Length", item['length'], Icons.straighten_rounded)),
+                  if ((item['height'] ?? '').isNotEmpty && (item['length'] ?? '').isNotEmpty)
+                    const SizedBox(width: 12),
+                  if ((item['length'] ?? '').isNotEmpty)
+                    Expanded(
+                      child: _buildDataPill("Length", item['length'], Icons.straighten_rounded),
+                    ),
                 ],
               ),
 
-              // Notes
-              if ((item['note'] ?? '').isNotEmpty) ...[
-                const SizedBox(height: 12),
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFF8FAFC),
-                    borderRadius: BorderRadius.circular(12),
-                    border: const Border(left: BorderSide(color: Color(0xFF94A3B8), width: 3)),
-                  ),
-                  child: Text(
-                    item['note'],
-                    style: TextStyle(fontSize: 14, color: textDark, height: 1.4),
-                  ),
+            // Notes
+            if ((item['note'] ?? '').isNotEmpty) ...[
+              const SizedBox(height: 12),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF8FAFC),
+                  borderRadius: BorderRadius.circular(12),
+                  border: const Border(left: BorderSide(color: Color(0xFF94A3B8), width: 3)),
                 ),
-              ]
+                child: Text(
+                  item['note'],
+                  style: TextStyle(fontSize: 14, color: textDark, height: 1.4),
+                ),
+              ),
+            ]
           ],
         ),
       ),
@@ -829,8 +867,14 @@ class _MeasurementDetailPageState extends State<MeasurementDetailPage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(label, style: TextStyle(fontSize: 12, color: primaryColor, fontWeight: FontWeight.w600)),
-                Text(value, style: TextStyle(fontSize: 22, color: textDark, fontWeight: FontWeight.w900)),
+                Text(
+                  label,
+                  style: TextStyle(fontSize: 12, color: primaryColor, fontWeight: FontWeight.w600),
+                ),
+                Text(
+                  value,
+                  style: TextStyle(fontSize: 22, color: textDark, fontWeight: FontWeight.w900),
+                ),
               ],
             ),
           )
@@ -846,13 +890,23 @@ class _MeasurementDetailPageState extends State<MeasurementDetailPage> {
         children: [
           Container(
             padding: const EdgeInsets.all(20),
-            decoration: BoxDecoration(color: Colors.white, shape: BoxShape.circle, boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.05), blurRadius: 20)]),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              shape: BoxShape.circle,
+              boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.05), blurRadius: 20)],
+            ),
             child: Icon(Icons.inventory_2_rounded, size: 48, color: Colors.grey.shade400),
           ),
           const SizedBox(height: 20),
-          Text("No measurements yet", style: TextStyle(color: textDark, fontSize: 16, fontWeight: FontWeight.w700)),
+          Text(
+            "No measurements yet",
+            style: TextStyle(color: textDark, fontSize: 16, fontWeight: FontWeight.w700),
+          ),
           const SizedBox(height: 6),
-          Text("Tap the '+' button above to add some.", style: TextStyle(color: textMuted, fontSize: 13)),
+          Text(
+            "Tap the '+' button above to add some.",
+            style: TextStyle(color: textMuted, fontSize: 13),
+          ),
         ],
       ),
     );
@@ -879,7 +933,12 @@ class _MeasurementDetailPageState extends State<MeasurementDetailPage> {
     );
   }
 
-  Widget _buildOptionCard({required IconData icon, required String title, required Color color, required VoidCallback onTap}) {
+  Widget _buildOptionCard({
+    required IconData icon,
+    required String title,
+    required Color color,
+    required VoidCallback onTap,
+  }) {
     return GestureDetector(
       onTap: onTap,
       child: Column(
@@ -887,14 +946,19 @@ class _MeasurementDetailPageState extends State<MeasurementDetailPage> {
         children: [
           Container(
             padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(color: color.withOpacity(0.1), borderRadius: BorderRadius.circular(16)),
+            decoration: BoxDecoration(
+              color: color.withOpacity(0.1),
+              borderRadius: BorderRadius.circular(16),
+            ),
             child: Icon(icon, size: 30, color: color),
           ),
           const SizedBox(height: 8),
-          Text(title, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: textDark)),
+          Text(
+            title,
+            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: textDark),
+          ),
         ],
       ),
     );
   }
 }
-

@@ -17,6 +17,8 @@ import 'transaction_history_page.dart';
 import 'database_studio.dart';
 import 'geometry_calculator_page.dart';
 import 'customer_feedback_page.dart';
+import 'member_home_page.dart';
+import 'role_selection_page.dart';
 
 class HomePage extends StatefulWidget {
   const HomePage({Key? key}) : super(key: key);
@@ -63,6 +65,74 @@ class _HomePageState extends State<HomePage> {
     );
     if (mounted) {
       await _loadAppSettings();
+    }
+  }
+
+  Future<void> _confirmSwitchToMember() async {
+    final bool? confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+          ),
+          title: const Row(
+            children: [
+              Icon(Icons.switch_account_rounded, color: Colors.indigo),
+              SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  'Switch to Member Account?',
+                  style: TextStyle(fontSize: 17.5, fontWeight: FontWeight.bold),
+                ),
+              ),
+            ],
+          ),
+          content: const Text(
+            'If you switch to the Member account, you will need to enter the Owner password again to return to the Owner account.\n\nDo you want to continue?',
+            style: TextStyle(
+              fontSize: 14,
+              height: 1.45,
+              color: Color(0xFF334155),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text(
+                'Cancel',
+                style: TextStyle(
+                  color: Colors.grey,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: Colors.indigo,
+                foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+              ),
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text(
+                'Switch to Member',
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+
+    if (confirmed == true && mounted) {
+      await RoleAuthHelper.setRoleMember();
+      if (!mounted) return;
+      Navigator.of(context).pushAndRemoveUntil(
+        MaterialPageRoute(builder: (_) => const MemberMainScreen()),
+        (route) => false,
+      );
     }
   }
 
@@ -145,11 +215,15 @@ class _HomePageState extends State<HomePage> {
           // Unified Drawer Header (Banner Background + Wide Logo)
           Container(
             width: double.infinity,
-            padding: const EdgeInsets.only(top: 60, bottom: 28, left: 20, right: 20),
+            padding:
+            const EdgeInsets.only(top: 60, bottom: 28, left: 20, right: 20),
             decoration: BoxDecoration(
               gradient: appBannerFile == null
               ? LinearGradient(
-                colors: [Colors.deepOrange.shade400, Colors.deepOrange.shade800],
+                colors: [
+                  Colors.deepOrange.shade400,
+                  Colors.deepOrange.shade800,
+                ],
                 begin: Alignment.topLeft,
                 end: Alignment.bottomRight,
               )
@@ -169,7 +243,8 @@ class _HomePageState extends State<HomePage> {
               children: [
                 Container(
                   width: double.infinity,
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  padding:
+                  const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                   decoration: BoxDecoration(
                     color: Colors.white.withOpacity(0.95),
                     borderRadius: BorderRadius.circular(16),
@@ -234,49 +309,79 @@ class _HomePageState extends State<HomePage> {
                   context,
                   icon: Icons.bar_chart_rounded,
                   title: "Report",
-                  onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => ViewReport())),
+                  onTap: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (_) => ViewReport()),
+                  ),
                 ),
                 _buildDrawerItem(
                   context,
                   icon: Icons.receipt_long,
                   title: "Credit History",
-                  onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => TransactionHistoryPage())),
+                  onTap: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (_) => TransactionHistoryPage()),
+                  ),
                 ),
                 _buildDrawerItem(
                   context,
                   icon: Icons.list_alt_rounded,
                   title: "Order Page",
-                  onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const OrderPage())),
+                  onTap: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (_) => const OrderPage()),
+                  ),
                 ),
                 _buildDrawerItem(
                   context,
                   icon: Icons.list_alt_rounded,
                   title: "Geometry Calculation",
-                  onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const GeometryCalculatorPage())),
+                  onTap: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => const GeometryCalculatorPage(),
+                    ),
+                  ),
                 ),
                 _buildDrawerItem(
                   context,
                   icon: Icons.star_rate_rounded,
                   title: "Customer Feedback",
-                  onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const CustomerFeedbackPage())),
+                  onTap: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => const CustomerFeedbackPage(),
+                    ),
+                  ),
                 ),
                 _buildDrawerItem(
                   context,
                   icon: Icons.file_download_rounded,
                   title: "Import Data",
-                  onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => ImportPage())),
+                  onTap: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (_) => ImportPage()),
+                  ),
                 ),
                 _buildDrawerItem(
                   context,
                   icon: Icons.ios_share_rounded,
                   title: "Export Data",
-                  onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => ExportPage())),
+                  onTap: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (_) => ExportPage()),
+                  ),
                 ),
                 _buildDrawerItem(
                   context,
                   icon: Icons.cloud_sync_rounded,
                   title: "Backup Status",
-                  onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const BackupStatusPage())),
+                  onTap: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => const BackupStatusPage(),
+                    ),
+                  ),
                 ),
                 _buildDrawerItem(
                   context,
@@ -288,18 +393,34 @@ class _HomePageState extends State<HomePage> {
                   context,
                   icon: Icons.display_settings,
                   title: "Configuration",
-                  onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => ConfigarationPage())),
+                  onTap: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (_) => ConfigarationPage()),
+                  ),
                 ),
                 _buildDrawerItem(
                   context,
                   icon: Icons.description,
                   title: "Documentation",
-                  onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => DocumentationPage())),
+                  onTap: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (_) => DocumentationPage()),
+                  ),
                 ),
 
                 const Padding(
                   padding: EdgeInsets.symmetric(vertical: 12),
                   child: Divider(color: Color(0xFFE2E8F0), thickness: 1.5),
+                ),
+
+                // SWITCH TO MEMBER ACCOUNT
+                _buildDrawerItem(
+                  context,
+                  icon: Icons.switch_account_rounded,
+                  title: "Switch to Member Account",
+                  iconColor: Colors.indigo,
+                  textColor: Colors.indigo.shade800,
+                  onTap: _confirmSwitchToMember,
                 ),
 
                 // DATABASE STUDIO
@@ -309,7 +430,10 @@ class _HomePageState extends State<HomePage> {
                   title: "Database Studio",
                   iconColor: Colors.orange,
                   textColor: Colors.orange.shade800,
-                  onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => DbStudioPage())),
+                  onTap: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (_) => DbStudioPage()),
+                  ),
                 ),
 
                 // FACTORY RESET
@@ -319,7 +443,10 @@ class _HomePageState extends State<HomePage> {
                   title: "Factory Reset",
                   iconColor: Colors.redAccent,
                   textColor: Colors.redAccent,
-                  onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => DismantlePage())),
+                  onTap: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (_) => DismantlePage()),
+                  ),
                 ),
               ],
             ),
@@ -330,7 +457,11 @@ class _HomePageState extends State<HomePage> {
             padding: const EdgeInsets.only(bottom: 24.0, top: 8.0),
             child: Text(
               "App Version 3.4.0",
-              style: TextStyle(color: Colors.grey.shade500, fontSize: 13, fontWeight: FontWeight.w600),
+              style: TextStyle(
+                color: Colors.grey.shade500,
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+              ),
             ),
           ),
         ],
@@ -350,7 +481,8 @@ class _HomePageState extends State<HomePage> {
 
   // Helper method for the Shortened Introduction Card
   Widget _buildIntroCard() {
-    final String shopName = _setting('shopName', 'Asha Grill House').toUpperCase();
+    final String shopName =
+    _setting('shopName', 'Asha Grill House').toUpperCase();
     final String ownerName = _setting('ownerName', 'Biggyan Das');
     final String shortDescription =
     _setting('shortDescription', 'Expert Craftsmanship Since 2015');
@@ -399,7 +531,6 @@ class _HomePageState extends State<HomePage> {
             ),
           ),
           const Divider(height: 24, thickness: 1, color: Color(0xFFF1F5F9)),
-
           Row(
             children: [
               Icon(Icons.person, size: 16, color: Colors.deepOrange.shade300),
@@ -428,29 +559,38 @@ class _HomePageState extends State<HomePage> {
               ),
             ],
           ),
-
           if (shopAddress.isNotEmpty) ...[
             const SizedBox(height: 10),
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Icon(Icons.location_on, size: 16, color: Colors.deepOrange.shade300),
+                Icon(
+                  Icons.location_on,
+                  size: 16,
+                  color: Colors.deepOrange.shade300,
+                ),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
                     shopAddress,
-                    style: const TextStyle(fontSize: 13, color: Color(0xFF334155), height: 1.3),
+                    style: const TextStyle(
+                      fontSize: 13,
+                      color: Color(0xFF334155),
+                      height: 1.3,
+                    ),
                   ),
                 ),
               ],
             ),
           ],
-
           const SizedBox(height: 12),
-
           Text(
             shopDescription,
-            style: const TextStyle(fontSize: 13, color: Color(0xFF475569), height: 1.4),
+            style: const TextStyle(
+              fontSize: 13,
+              color: Color(0xFF475569),
+              height: 1.4,
+            ),
             textAlign: TextAlign.justify,
           ),
         ],
@@ -516,7 +656,11 @@ class _HomePageState extends State<HomePage> {
                     ),
                   ),
                 ),
-                Icon(Icons.chevron_right_rounded, color: Colors.grey.shade400, size: 20),
+                Icon(
+                  Icons.chevron_right_rounded,
+                  color: Colors.grey.shade400,
+                  size: 20,
+                ),
               ],
             ),
           ),

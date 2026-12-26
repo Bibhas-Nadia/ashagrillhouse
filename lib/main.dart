@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart'; // 👈 IMPORTED FOR EXITING APP
+import 'package:flutter/services.dart';
 import 'package:app_links/app_links.dart';
 
 // Import your pages
@@ -9,10 +9,11 @@ import 'pages/expenses_page.dart';
 import 'pages/measurement_page.dart';
 import 'pages/splash_screen.dart';
 import 'pages/payment_page.dart';
+import 'pages/role_selection_page.dart';
+import 'pages/member_home_page.dart';
 
 import 'app_updater.dart';
 import 'utils/due_reminder_service.dart';
-//import 'backup_service.dart'; // 1. Import the new file
 
 // 1. Define a Global Navigator Key
 final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
@@ -34,7 +35,6 @@ class MyApp extends StatelessWidget {
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         primarySwatch: Colors.deepOrange,
-        // CHANGED: Perfect grayish-white background
         scaffoldBackgroundColor: Colors.grey[100],
       ),
       home: SplashScreen(),
@@ -46,21 +46,24 @@ class MyApp extends StatelessWidget {
 }
 
 class MainScreen extends StatefulWidget {
-  const MainScreen({Key? key}) : super(key: key);
+  final bool skipRoleCheck;
+
+  const MainScreen({Key? key, this.skipRoleCheck = false}) : super(key: key);
 
   @override
   _MainScreenState createState() => _MainScreenState();
 }
 
-// Update your MainScreenState definition:
 class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
   int index = 0;
   late AppLinks _appLinks;
+  DateTime? currentBackPressTime;
 
-  DateTime? currentBackPressTime; // 👈 NEW: Variable to track back button presses
+  bool _isCheckingRole = true;
+  String _savedRole = '';
 
   final List<Widget> pages = [
-    HomePage(),
+    const HomePage(),
     CustomersPage(),
     MeasurementPage(),
     ExpensesPage(),
@@ -70,46 +73,49 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     _initDeepLinks();
-
-    // Start listening to app lifecycle globally
     WidgetsBinding.instance.addObserver(this);
+    _checkRoleAndInit();
+  }
 
-    // 🔴 ADD THIS: Check for updates as soon as the main screen loads
-    // WidgetsBinding.instance.addPostFrameCallback((_) {
-    //   AppUpdater.checkForUpdate(context);
-    // });
+  Future<void> _checkRoleAndInit() async {
+    final String role = widget.skipRoleCheck
+    ? RoleAuthHelper.roleOwner
+    : await RoleAuthHelper.getSavedRole();
 
-    // 🔴 ADD THIS: Check for updates as soon as the main screen loads
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      AppUpdater.checkForUpdate(context);
-      DueReminderService.openPendingIfNeeded(); // 👈 ADD THIS LINE
+    if (!mounted) return;
+    setState(() {
+      _savedRole = role;
+      _isCheckingRole = false;
     });
+
+    if (role == RoleAuthHelper.roleOwner) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        AppUpdater.checkForUpdate(context);
+        DueReminderService.openPendingIfNeeded();
+      });
+    }
   }
 
   @override
   void dispose() {
-    // Stop listening when app closes entirely
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
 
-  // This function handles the deep link logic
   void _initDeepLinks() {
     _appLinks = AppLinks();
 
-    // Handle link when app is in background or foreground
     _appLinks.uriLinkStream.listen((uri) {
       _handleNavigation(uri);
     });
 
-    // Handle link when app is opened from a completely closed state
     _appLinks.getInitialLink().then((uri) {
       if (uri != null) _handleNavigation(uri);
     });
   }
 
   void _handleNavigation(Uri uri) {
-    // If the link is https://ashagrillhouse.github.io/site/admin
     if (uri.path == '/admin' || uri.path == '/site/admin') {
       navigatorKey.currentState?.pushNamed('/admin');
     }
@@ -117,15 +123,35 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
-    // 👈 NEW: Wrap the entire Scaffold in a PopScope
+    if (_isCheckingRole) {
+      return const Scaffold(
+        backgroundColor: Colors.white,
+        body: Center(
+          child: CircularProgressIndicator(color: Colors.deepOrange),
+        ),
+      );
+    }
+
+    // Reloading in Member mode opens MemberMainScreen directly
+    if (_savedRole == RoleAuthHelper.roleMember) {
+      return const MemberMainScreen();
+    }
+
+    // First launch (no role saved yet) opens RoleSelectionPage
+    if (_savedRole != RoleAuthHelper.roleOwner) {
+      return const RoleSelectionPage();
+    }
+
+    // Owner mode -> Normal 4-tab app
     return PopScope(
-      canPop: false, // Prevent immediate exit
+      canPop: false,
       onPopInvoked: (bool didPop) {
         if (didPop) return;
 
         DateTime now = DateTime.now();
         if (currentBackPressTime == null ||
-          now.difference(currentBackPressTime!) > const Duration(seconds: 2)) {
+          now.difference(currentBackPressTime!) >
+          const Duration(seconds: 2)) {
           currentBackPressTime = now;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -139,12 +165,11 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
           ),
         );
           } else {
-            SystemNavigator.pop(); // Close app on double tap
+            SystemNavigator.pop();
           }
       },
       child: Scaffold(
         body: pages[index],
-        // Adding a subtle shadow to the navigation bar itself
         bottomNavigationBar: Container(
           decoration: const BoxDecoration(
             boxShadow: [
@@ -159,19 +184,12 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
             currentIndex: index,
             elevation: 0,
             backgroundColor: Colors.white,
-
-            // CHANGED: Dark colors so the text is visible on white background
             selectedItemColor: Colors.deepOrange,
             unselectedItemColor: Colors.grey,
-
-            // Decreased font size slightly to tighten padding
             selectedFontSize: 18.0,
             unselectedFontSize: 16.0,
-
             type: BottomNavigationBarType.fixed,
             onTap: (i) => setState(() => index = i),
-
-            // Using a helper method to keep code perfectly clean and apply shadows
             items: [
               _buildNavItem('assets/images/home.png', 'হোম'),
               _buildNavItem('assets/images/hisab.png', 'হিসাব'),
@@ -184,17 +202,15 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
     );
   }
 
-  // Helper method to perfectly align images, decrease padding, and add shadows
   BottomNavigationBarItem _buildNavItem(String imagePath, String label) {
     return BottomNavigationBarItem(
-      // Unselected State
       icon: Container(
-        margin: const EdgeInsets.only(bottom: 1), // Reduces padding between image and text
+        margin: const EdgeInsets.only(bottom: 1),
         decoration: BoxDecoration(
           shape: BoxShape.circle,
           boxShadow: [
             BoxShadow(
-              color: Colors.black.withOpacity(0.1), // Light shadow
+              color: Colors.black.withOpacity(0.1),
               blurRadius: 4,
               offset: const Offset(0, 2),
             ),
@@ -202,15 +218,13 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
         ),
         child: Image.asset(imagePath, width: 38, height: 38),
       ),
-
-      // Selected State (Slightly larger with a stronger shadow)
       activeIcon: Container(
         margin: const EdgeInsets.only(bottom: 4),
         decoration: BoxDecoration(
           shape: BoxShape.circle,
           boxShadow: [
             BoxShadow(
-              color: Colors.black.withOpacity(0.12), // Stronger shadow
+              color: Colors.black.withOpacity(0.12),
               blurRadius: 4,
               offset: const Offset(0, 2),
             ),
